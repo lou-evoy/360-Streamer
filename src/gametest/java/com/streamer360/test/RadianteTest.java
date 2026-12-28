@@ -105,11 +105,34 @@ public final class RadianteTest implements FabricClientGameTest {
 			if (state != OutputStats.State.LIVE) failures.add("NDI is " + state + " after switching it on for the " + (i + 2) + ". time");
 		}
 
+		// Far too much is asked of the graphics card for a while.
+		context.runOnClient(minecraft -> Streamer360.config().rayScale = 100);
+		settle(context);
+		context.waitTicks(200);
+		System.out.println("S360 overloaded: " + context.computeOnClient(Minecraft::getFps) + " fps " + Streamer360.capture().info() + " "
+			+ Streamer360.capture().outputs().stats().ndi());
+		context.runOnClient(minecraft -> Streamer360.config().ndi = false);
+		context.waitTicks(10);
+		context.runOnClient(minecraft -> Streamer360.config().ndi = true);
+		context.waitTicks(60);
+		context.runOnClient(minecraft -> Streamer360.config().rayScale = 50);
+		settle(context);
+		context.waitTicks(60);
+		System.out.println("S360 after the overload: " + Streamer360.capture().outputs().stats().ndi());
+		if (Streamer360.capture().outputs().stats().ndi().state() != OutputStats.State.LIVE || Streamer360.capture().outputs().stats().ndi().fps() < 10) {
+			failures.add("NDI did not come back after an overload: " + Streamer360.capture().outputs().stats().ndi());
+		}
+
 		// Another window in front: Radiante slows the game down, but not while it streams.
 		int streaming = limitBehindAnotherWindow(context);
 		context.runOnClient(minecraft -> Streamer360.config().ndi = false);
 		settle(context);
+		// Radiante has no limit of its own while it rebuilds for the window's size.
 		int idle = limitBehindAnotherWindow(context);
+		for (int i = 0; i < 30 && idle != 15; i++) {
+			context.waitTicks(20);
+			idle = limitBehindAnotherWindow(context);
+		}
 		context.runOnClient(minecraft -> Streamer360.config().ndi = true);
 		settle(context);
 		System.out.println("S360 limit behind another window: streaming " + streaming + ", otherwise " + idle);

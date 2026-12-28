@@ -1,0 +1,117 @@
+package com.streamer360.test;
+
+import com.mojang.blaze3d.platform.NativeImage;
+import com.streamer360.StreamConfig;
+import com.streamer360.Streamer360;
+import com.streamer360.capture.StageTimes;
+import com.streamer360.output.OutputStats;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.TitleScreen;
+
+/**
+ * Speed and pictures with Sodium, Iris and a shader pack, in a copy of a world:
+ * gradlew runClientGameTest -Pcase=iris -Pworld=folder -PextraMods=folder -Pseed=folder
+ */
+public final class IrisTest implements FabricClientGameTest {
+	private static final Path SHOTS = Path.of(System.getProperty("s360.shots", "shots"));
+	private static String which;
+
+	@Override
+	public void runTest(ClientGameTestContext context) {
+		which = System.getProperty("s360.case", "all");
+		if (!which.startsWith("iris")) return;
+		context.runOnClient(minecraft -> {
+			SpeedTest.copy(Path.of(System.getProperty("s360.world")), minecraft.gameDirectory.toPath().resolve("saves/speed"));
+			minecraft.options.renderDistance().set(12);
+			minecraft.options.simulationDistance().set(8);
+			minecraft.options.enableVsync().set(false);
+			minecraft.options.framerateLimit().set(260);
+			StreamConfig config = Streamer360.config();
+			config.spout = config.ndi = false;
+			config.format = StreamConfig.Format.FISHEYE;
+			config.fisheyeSize = 4096;
+			config.fisheyeFov = 210;
+			config.renderScale = 100;
+			config.windowView = StreamConfig.WindowView.GAME;
+			minecraft.createWorldOpenFlows().openWorld("speed", () -> { });
+		});
+		context.getInput().resizeWindow(1920, 1080);
+		context.waitFor(minecraft -> minecraft.level != null && minecraft.player != null && minecraft.gui.screen() == null, 20 * 60);
+		context.waitTicks(20 * 10);
+
+		measure(context, "shaders, not streaming", config -> { });
+		measure(context, "shaders, game in window", config -> config.ndi = true);
+		picture(context, which + "-fisheye");
+		context.takeScreenshot(which + "-window");
+		context.runOnClient(minecraft -> minecraft.player.setYRot(minecraft.player.getYRot() + 40));
+		context.waitTicks(1);
+		picture(context, which + "-moving");
+		context.runOnClient(minecraft -> minecraft.player.setXRot(50));
+		context.waitTicks(10);
+		context.takeScreenshot(which + "-window-down");
+		measure(context, "shaders, looking down", config -> { });
+		context.runOnClient(minecraft -> minecraft.player.setXRot(0));
+		measure(context, "shaders, picture in window", config -> config.windowView = StreamConfig.WindowView.OUTPUT);
+		measure(context, "shaders, equirect", config -> config.format = StreamConfig.Format.EQUIRECT);
+		picture(context, which + "-equirect");
+		measure(context, "shaders, fisheye 200%", config -> {
+			config.format = StreamConfig.Format.FISHEYE;
+			config.renderScale = 200;
+			config.windowView = StreamConfig.WindowView.GAME;
+		});
+		picture(context, which + "-200");
+		measure(context, "shaders, back to 100%", config -> config.renderScale = 100);
+		if (Streamer360.capture().outputs().stats().ndi().fps() < 10) throw new AssertionError("Slow after 200%");
+		context.runOnClient(minecraft -> shaders(false));
+		context.runOnClient(minecraft -> Streamer360.config().format = StreamConfig.Format.EQUIRECT);
+		measure(context, "no shaders, equirect", config -> { });
+		measure(context, "no shaders, fisheye", config -> config.format = StreamConfig.Format.FISHEYE);
+		measure(context, "no shaders, not streaming", config -> config.ndi = false);
+
+		context.runOnClient(Minecraft::disconnectWithSavingScreen);
+		context.waitFor(minecraft -> minecraft.level == null && minecraft.getSingleplayerServer() == null, 20 * 60);
+		context.waitTicks(40);
+		context.setScreen(TitleScreen::new);
+	}
+
+	private static void shaders(boolean on) {
+		try {
+			Object api = Class.forName("net.irisshaders.iris.api.v0.IrisApi").getMethod("getInstance").invoke(null);
+			Object config = Class.forName("net.irisshaders.iris.api.v0.IrisApi").getMethod("getConfig").invoke(api);
+			Class.forName("net.irisshaders.iris.api.v0.IrisApiConfig").getMethod("setShadersEnabledAndApply", boolean.class).invoke(config, on);
+		} catch (ReflectiveOperationException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	private static void measure(ClientGameTestContext context, String name, Consumer<StreamConfig> change) {
+		context.runOnClient(minecraft -> change.accept(Streamer360.config()));
+		context.waitTicks(80);
+		context.computeOnClient(minecraft -> StageTimes.report());
+		int[] fps = new int[2];
+		for (int i = 0; i < 2; i++) {
+			context.waitTicks(21);
+			fps[i] = context.computeOnClient(Minecraft::getFps);
+		}
+		OutputStats stats = Streamer360.capture().outputs().stats();
+		System.out.printf("S360 %-28s %4d %4d fps  %s NDI %s %.0f%n", name, fps[0], fps[1], Streamer360.capture().info(), stats.ndi().state(), stats.ndi().fps());
+		System.out.println("S360    ms, card/thread: " + context.computeOnClient(minecraft -> StageTimes.report()));
+	}
+
+	private static void picture(ClientGameTestContext context, String name) {
+		AtomicReference<NativeImage> taken = new AtomicReference<>();
+		context.runOnClient(minecraft -> Screenshot.takeScreenshot(Streamer360.capture().picture(), taken::set));
+		context.waitFor(minecraft -> taken.get() != null);
+		try (NativeImage image = taken.get()) { // Upside down: the picture's first row is its top.
+			image.writeToFile(SHOTS.resolve(name + ".png"));
+		} catch (java.io.IOException e) {
+			throw new RuntimeException(e);
+		}
+	}
+}

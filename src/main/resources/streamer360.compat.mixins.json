@@ -1,0 +1,17 @@
+{
+  "required": false,
+  "package": "com.streamer360.mixin.compat",
+  "plugin": "com.streamer360.mixin.compat.Plugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "IrisFrameUniformsMixin",
+    "IrisHandMixin",
+    "IrisMixin",
+    "IrisPipelineMixin",
+    "IrisPreviousMatrixMixin",
+    "IrisShadowMixin",
+    "SodiumChunkRendererMixin",
+    "SodiumUniformsMixin"
+  ],
+  "injectors": { "defaultRequire": 0 }
+}

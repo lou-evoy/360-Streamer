@@ -70,6 +70,29 @@ public record Face(int index, Vector3fc right, Vector3fc up, Vector3fc forward, 
 		return faces;
 	}
 
+	/** The views a flat camera looks into, one bit for each. */
+	static int seen(Matrix4f camera, Matrix4f surroundings) {
+		Matrix4f back = new Matrix4f(surroundings).mul(new Matrix4f(camera).invert());
+		int seen = 0;
+		int steps = 24;
+		for (int y = 0; y <= steps; y++) {
+			for (int x = 0; x <= steps; x++) {
+				// Two points on the line of sight: which depth is near differs from game to game.
+				float sx = 2F * x / steps - 1;
+				float sy = 2F * y / steps - 1;
+				Vector3f near = back.transformProject(new Vector3f(sx, sy, 0.9F));
+				Vector3f way = back.transformProject(new Vector3f(sx, sy, 0.1F)).sub(near);
+				if (way.dot(near) < 0) way.negate();
+				float most = Math.max(Math.abs(way.x), Math.max(Math.abs(way.y), Math.abs(way.z)));
+				for (int i = 0; i < BASES.length; i++) {
+					// A little more than the exact share, for what lies between the points.
+					if (way.dot(BASES[i][2]) > most * 0.9F) seen |= 1 << i;
+				}
+			}
+		}
+		return seen;
+	}
+
 	/** From the space of the views to this one's own, where it looks along -Z. */
 	public Matrix4f view() {
 		return new Matrix4f(

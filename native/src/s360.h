@@ -11,7 +11,7 @@
 #define S360_API extern "C" __declspec(dllimport)
 #endif
 
-#define S360_ABI 1
+#define S360_ABI 2
 #define S360_SLOTS 3
 
 enum S360OutputState {
@@ -59,4 +59,6 @@ S360_API void s360_cancel(S360Context* ctx, int32_t slot);
 S360_API void s360_set_spout(S360Context* ctx, int32_t enabled, const char* name);
 // maxWidth: frames wider than this are scaled down for NDI; 0 sends them as they are.
 S360_API void s360_set_ndi(S360Context* ctx, int32_t enabled, const char* name, int32_t maxWidth, int32_t fps);
+// 0 once the graphics connection is beyond repair and the context has to be made anew.
+S360_API int32_t s360_healthy(S360Context* ctx);
 S360_API void s360_stats(S360Context* ctx, S360Stats* out);

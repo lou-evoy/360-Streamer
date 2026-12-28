@@ -1,12 +1,15 @@
 // Plays the game's part with a second D3D11 device: opens the shared textures and fence, paints frames, and checks what
 // comes out of Spout and NDI on the other side. Usage: s360_test [width height]
+// Or plays a game in trouble in front of one receiver that stays: s360_test trouble
 // Or takes one picture from a running sender: s360_test receive spout|ndi <name> <file.ppm>
 #include <d3d11_4.h>
 #include <wrl/client.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <chrono>
+#include <deque>
 #include <string>
 #include <thread>
 #include <vector>
@@ -136,7 +139,126 @@ static int receiveNdi(const char* name, const char* path) {
     return printf("no picture from NDI source '%s'\n", name), 1;
 }
 
+// A receiver that is never restarted, like the one in a program at the other end.
+struct Watcher {
+    std::atomic<int> pictures{0};
+    std::atomic<bool> quit{false};
+    std::thread thread;
+    explicit Watcher(const char* name) : thread([this, wanted = std::string("(") + name + ")"] { watch(wanted); }) {}
+    ~Watcher() { quit = true; thread.join(); }
+
+    void watch(const std::string& wanted) {
+        ndi::Runtime runtime;
+        std::string why;
+        if (!runtime.load(why)) return;
+        auto m = runtime.module;
+        auto findCreate = (void* (*)(const FindCreate*))GetProcAddress(m, "NDIlib_find_create_v2");
+        auto findSources = (const Source* (*)(void*, uint32_t*))GetProcAddress(m, "NDIlib_find_get_current_sources");
+        auto recvCreate = (void* (*)(const RecvCreate*))GetProcAddress(m, "NDIlib_recv_create_v3");
+        auto capture = (int (*)(void*, ndi::VideoFrame*, void*, void*, uint32_t))GetProcAddress(m, "NDIlib_recv_capture_v2");
+        auto freeVideo = (void (*)(void*, const ndi::VideoFrame*))GetProcAddress(m, "NDIlib_recv_free_video_v2");
+        auto recvDestroy = (void (*)(void*))GetProcAddress(m, "NDIlib_recv_destroy");
+        FindCreate fc{true, nullptr, nullptr};
+        void* find = findCreate(&fc);
+        void* recv = nullptr;
+        while (!quit) {
+            if (!recv) {
+                uint32_t n = 0;
+                const Source* list = findSources(find, &n);
+                for (uint32_t i = 0; i < n && !recv; i++)
+                    if (strstr(list[i].name, wanted.c_str())) {
+                        RecvCreate rc{list[i], 0, 100, true, nullptr};
+                        recv = recvCreate(&rc);
+                    }
+                std::this_thread::sleep_for(50ms);
+                continue;
+            }
+            ndi::VideoFrame f{};
+            if (capture(recv, &f, nullptr, nullptr, 100) == 1) freeVideo(recv, &f), pictures++;
+        }
+        if (recv) recvDestroy(recv);
+    }
+};
+
+static int trouble() {
+    const char* name = "s360-trouble";
+    const float colour[4] = {0.8f, 0.4f, 0.2f, 1.0f};
+    char error[256] = "";
+    S360Context* s = s360_create(nullptr, error, sizeof(error));
+    if (!s || !s360_configure(s, 2048, 2048, error, sizeof(error))) return printf("%s\n", error), 1;
+    Game game;
+    if (!game.open(s)) return printf("the game side did not open\n"), 1;
+    s360_set_ndi(s, 1, name, 4096, 60);
+    Watcher watcher(name);
+
+    // Frames every `pace`, which the graphics card finishes `late` after they were handed over.
+    struct Due { std::chrono::steady_clock::time_point at; uint64_t value; };
+    std::deque<Due> due;
+    auto play = [&](std::chrono::milliseconds pace, std::chrono::milliseconds late, std::chrono::milliseconds time) {
+        int before = watcher.pictures;
+        auto end = std::chrono::steady_clock::now() + time;
+        auto next = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() < end) {
+            auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                next = now + pace;
+                int slot = s360_acquire(s);
+                if (slot >= 0) {
+                    game.context->ClearRenderTargetView(game.targets[slot].Get(), colour);
+                    game.context->Flush();
+                    s360_submit(s, slot, ++game.value);
+                    due.push_back({now + late, game.value});
+                }
+            }
+            while (!due.empty() && due.front().at <= now) {
+                game.context->Signal(game.fence.Get(), due.front().value);
+                game.context->Flush();
+                due.pop_front();
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        S360Stats stats{};
+        s360_stats(s, &stats);
+        printf("      [ndi state %d, %.0f fps, %llu frames, %d receivers; submitted %llu, dropped %llu, fence %llu of %llu] %s\n",
+               stats.ndi.state, stats.ndi.fps, stats.ndi.frames, stats.ndi.receivers, stats.submitted, stats.dropped,
+               game.fence->GetCompletedValue(), game.value, stats.ndi.error);
+        fflush(stdout);
+        return watcher.pictures - before;
+    };
+    play(16ms, 5ms, 4000ms);
+    int n = play(16ms, 5ms, 2000ms);
+    printf("      %d pictures in 2 s at full speed\n", n);
+    check(n > 80, "a connected receiver gets the stream");
+    n = play(250ms, 800ms, 6000ms);
+    printf("      %d pictures in 6 s at 4 fps, each finished 0.8 s late\n", n);
+    check(n >= 8, "a very slow game still streams");
+    play(16ms, 5ms, 1000ms);
+    n = play(16ms, 5ms, 2000ms);
+    check(n > 80, "back to full speed after it");
+    for (int i = 0; i < 4; i++) {
+        s360_set_ndi(s, 0, name, 4096, 60);
+        play(16ms, 5ms, std::chrono::milliseconds(30 + 200 * i));
+        s360_set_ndi(s, 1, name, 4096, 60);
+        play(16ms, 5ms, 2500ms);
+        n = play(16ms, 5ms, 1000ms);
+        printf("      %d pictures in 1 s after switching off for %d ms\n", n, 30 + 200 * i);
+        check(n > 40, "the same receiver is served again after off and on");
+    }
+    n = watcher.pictures;
+    std::this_thread::sleep_for(4000ms);
+    printf("      %d pictures while the game stood still for 4 s\n", watcher.pictures - n);
+    check(watcher.pictures > n, "the last picture is repeated while the game stands still");
+    // The graphics card loses frames for good.
+    n = play(100ms, 60000ms, 10000ms);
+    due.clear();
+    check(!s360_healthy(s), "a graphics card that never finishes is noticed");
+    s360_destroy(s);
+    printf("%s\n", failures ? "FAILED" : "ALL PASSED");
+    return failures ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && !strcmp(argv[1], "trouble")) return trouble();
     if (argc == 5 && !strcmp(argv[1], "receive"))
         return !strcmp(argv[2], "ndi") ? receiveNdi(argv[3], argv[4]) : receiveSpout(argv[3], argv[4]);
     int w = argc > 2 ? atoi(argv[1]) : 4096, h = argc > 2 ? atoi(argv[2]) : 4096;

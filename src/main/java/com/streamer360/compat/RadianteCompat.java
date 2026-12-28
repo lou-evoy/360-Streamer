@@ -194,7 +194,7 @@ public final class RadianteCompat {
 	public static double affordablePixels(long picturePixels) {
 		if (videoMemory < 0) videoMemory = OutputService.videoMemory();
 		if (videoMemory == 0) return Double.MAX_VALUE;
-		double left = videoMemory * 0.6 - 1.2e9 - 20.0 * picturePixels;
+		double left = videoMemory * 0.5 - 1.2e9 - 20.0 * picturePixels;
 		return Math.max(500_000, left / (usesFlux() ? 210 : 320));
 	}
 

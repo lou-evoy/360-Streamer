@@ -4,6 +4,6 @@
   "version": "1",
   "name": "360 Streamer tests",
   "environment": "client",
-  "entrypoints": { "preLaunch": ["com.streamer360.test.Seed"], "client": ["com.streamer360.test.StatsLog"], "fabric-client-gametest": ["com.streamer360.test.PictureTest", "com.streamer360.test.LandscapeTest", "com.streamer360.test.SpeedTest", "com.streamer360.test.RadianteTest"] },
+  "entrypoints": { "preLaunch": ["com.streamer360.test.Seed"], "client": ["com.streamer360.test.StatsLog"], "fabric-client-gametest": ["com.streamer360.test.PictureTest", "com.streamer360.test.LandscapeTest", "com.streamer360.test.SpeedTest", "com.streamer360.test.RadianteTest", "com.streamer360.test.IrisTest"] },
   "depends": { "streamer360": "*" }
 }

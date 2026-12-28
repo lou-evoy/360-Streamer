@@ -27,14 +27,22 @@ public final class OutputService {
 	private volatile OutputStats stats = OutputStats.NONE;
 	private String applied = "";
 	private boolean loggedFailure;
+	private final OutputStats.State[] logged = {OutputStats.State.OFF, OutputStats.State.OFF};
 
 	/** Brings the library in line with the settings; called every frame, also without a world. */
 	public void update(StreamConfig config) {
-		if (!config.anyOutput() && output == null) {
+		if (!config.anyOutput()) {
+			// Switched off is gone for good, so switching on again is a fresh start.
+			if (output != null) close();
+			applied = "";
 			failed = false;
 			error = null;
 			stats = OutputStats.NONE;
 			return;
+		}
+		if (output != null && !output.healthy()) {
+			close();
+			fail(new OutputException("The graphics card dropped the outputs; starting them again"), config);
 		}
 		if (output == null) {
 			if (waiting()) {
@@ -64,6 +72,16 @@ public final class OutputService {
 		} else {
 			stats = output.stats();
 		}
+		log("Spout", stats.spout(), 0);
+		log("NDI", stats.ndi(), 1);
+	}
+
+	/** What the outputs do goes into the log, so a stream that broke can be explained afterwards. */
+	private void log(String name, OutputStats.Channel channel, int index) {
+		if (channel.state() == logged[index] || channel.state() == OutputStats.State.STARTING) return;
+		logged[index] = channel.state();
+		Streamer360.LOGGER.info("{} is {}{}", name, channel.state().name().toLowerCase(java.util.Locale.ROOT),
+			channel.error().isEmpty() ? channel.width() > 0 ? " " + channel.width() + "x" + channel.height() : "" : ": " + channel.error());
 	}
 
 	/** Sends one picture: RGBA8, its first row at the top. */
@@ -108,6 +126,7 @@ public final class OutputService {
 		output = null;
 		bridge = null;
 		stats = OutputStats.NONE;
+		applied = "";
 	}
 
 	private void closeBridge() {

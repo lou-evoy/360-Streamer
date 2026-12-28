@@ -25,6 +25,8 @@ namespace {
 
 constexpr auto STALL_AFTER = std::chrono::milliseconds(1500);
 constexpr auto RETRY_AFTER = std::chrono::seconds(2);
+constexpr auto LOST_AFTER = std::chrono::seconds(4);    // a frame the graphics card has not finished by then never will be
+constexpr auto REPEAT_AFTER = std::chrono::seconds(1);  // how long NDI goes without a new picture before the last is repeated
 
 void copyText(char* out, size_t size, const std::string& text) {
     if (!out || size == 0) return;
@@ -145,7 +147,8 @@ struct S360Context {
         uint64_t value;
     };
     std::deque<Frame> queue;
-    bool quit = false;
+    std::atomic<bool> quit{false}, resizing{false};
+    std::atomic<int> lost{0};  // frames in a row that never finished
     uint64_t submitted = 0, dropped = 0;
     Meter spoutMeter, ndiMeter;
     std::string spoutName, ndiName;
@@ -239,12 +242,14 @@ struct S360Context {
 
     bool configure(int w, int h, std::string& error) {
         std::unique_lock g(lock);
-        // Frames whose fence never comes would hold this up for good, so the wait is bounded: publish() gives up on
-        // a frame after half a second.
-        idle.wait_for(g, std::chrono::seconds(3), [this] {
+        // The game has waited for its graphics card already: a frame that is still not finished never will be.
+        resizing = true;
+        bool done = idle.wait_for(g, std::chrono::seconds(5), [this] {
             return queue.empty() &&
                    std::none_of(std::begin(slots), std::end(slots), [](auto& s) { return s.state == Slot::Publishing; });
         });
+        resizing = false;
+        if (!done) return lost = 99, error = "The outputs are held up; starting them again", false;
         releaseSlots();
         for (auto& s : slots) {
             D3D11_TEXTURE2D_DESC desc{};
@@ -313,11 +318,21 @@ struct S360Context {
     }
 
     bool waitForFence(uint64_t value) {
-        if (fence->GetCompletedValue() >= value) return true;
-        if (FAILED(fence->SetEventOnCompletion(value, fenceEvent))) return false;
-        WaitForSingleObject(fenceEvent, 500);
-        // The event of an earlier wait that timed out can still arrive, so the fence itself decides.
-        return fence->GetCompletedValue() >= value;
+        // A game at a few frames a second hands frames over long before they are finished.
+        auto until = Clock::now() + LOST_AFTER;
+        bool asked = false;
+        while (fence->GetCompletedValue() < value) {
+            if (quit || resizing || Clock::now() > until || device->GetDeviceRemovedReason() != S_OK) {
+                if (!quit && !resizing) lost++;
+                return false;
+            }
+            if (!asked && FAILED(fence->SetEventOnCompletion(value, fenceEvent))) return false;
+            asked = true;
+            // The event can still be an earlier frame's, so only the fence says whether this one is done.
+            WaitForSingleObject(fenceEvent, 50);
+        }
+        lost = 0;
+        return true;
     }
 
     ComPtr<ID3D11Query> doneQuery;
@@ -328,9 +343,9 @@ struct S360Context {
         }
         context->End(doneQuery.Get());
         BOOL done = FALSE;
-        auto until = Clock::now() + std::chrono::milliseconds(200);
+        auto until = Clock::now() + LOST_AFTER;
         // GetData sends the query off itself. A Flush right after Spout's own was swallowed, and the query never ended.
-        while (context->GetData(doneQuery.Get(), &done, sizeof(done), 0) == S_FALSE &&
+        while (context->GetData(doneQuery.Get(), &done, sizeof(done), 0) == S_FALSE && !quit &&
                Clock::now() < until)
             std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
@@ -475,7 +490,8 @@ struct S360Context {
         uint32_t seen = 0;
         std::string name;
         Readback* inFlight = nullptr;  // mapped, and still being read by NDI until the next send
-        Clock::time_point retry{};
+        Clock::time_point retry{}, sent{};
+        ndi::VideoFrame frame{};
 
         auto flush = [&] {
             if (sender) runtime.sendVideoAsync(sender, nullptr);  // returns once NDI is done with the last frame
@@ -538,6 +554,15 @@ struct S360Context {
             }
             if (!next) {
                 readReady.wait_for(g, std::chrono::milliseconds(100));
+                if (inFlight && Clock::now() - sent > REPEAT_AFTER) {
+                    // The game stands still. Whoever watches keeps a picture, and gets one when joining now.
+                    g.unlock();
+                    runtime.sendVideoAsync(sender, &frame);
+                    sent = Clock::now();
+                    int connections = runtime.sendConnections(sender, 0);
+                    g.lock();
+                    if (version == ndiVersion) ndiMeter.receivers = connections;
+                }
                 continue;
             }
             next->state = Read::Sending;
@@ -546,13 +571,13 @@ struct S360Context {
             D3D11_MAPPED_SUBRESOURCE map{};
             HRESULT hr;
             // Without waiting inside Map: that would hold the device for the publisher thread too.
-            auto until = Clock::now() + std::chrono::milliseconds(500);
+            auto until = Clock::now() + LOST_AFTER;
             while ((hr = context->Map(next->texture.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map)) ==
-                       DXGI_ERROR_WAS_STILL_DRAWING &&
+                       DXGI_ERROR_WAS_STILL_DRAWING && !quit &&
                    Clock::now() < until)
                 std::this_thread::sleep_for(std::chrono::microseconds(300));
             if (SUCCEEDED(hr)) {
-                ndi::VideoFrame frame{};
+                frame = {};
                 frame.xres = next->width;
                 frame.yres = next->height;
                 frame.fourCC = ndi::FOURCC_UYVY;
@@ -564,6 +589,7 @@ struct S360Context {
                 frame.data = (uint8_t*)map.pData;
                 frame.lineStride = int(map.RowPitch);
                 runtime.sendVideoAsync(sender, &frame);
+                sent = Clock::now();
                 int connections = runtime.sendConnections(sender, 0);
                 if (inFlight) context->Unmap(inFlight->texture.Get(), 0);
                 g.lock();
@@ -673,3 +699,5 @@ void s360_stats(S360Context* ctx, S360Stats* out) {
     ctx->spoutMeter.write(out->spout);
     ctx->ndiMeter.write(out->ndi);
 }
+
+int32_t s360_healthy(S360Context* ctx) { return ctx->lost < 2 && ctx->device->GetDeviceRemovedReason() == S_OK; }

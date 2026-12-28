@@ -19,7 +19,7 @@ import net.fabricmc.loader.api.FabricLoader;
 /** Binding to s360.dll (native/src/s360.h), which owns the shared textures and publishes them. */
 public final class NativeOutput implements AutoCloseable {
 	public static final int SLOTS = 3;
-	private static final int ABI = 1;
+	private static final int ABI = 2;
 	private static final int ERROR_SIZE = 256;
 	private static final int STATS_SIZE = 1104;
 	private static final ValueLayout.OfInt I32 = ValueLayout.JAVA_INT;
@@ -34,7 +34,7 @@ public final class NativeOutput implements AutoCloseable {
 
 	private record Functions(MethodHandle create, MethodHandle destroy, MethodHandle configure, MethodHandle textureHandle,
 			MethodHandle fenceHandle, MethodHandle acquire, MethodHandle submit, MethodHandle cancel, MethodHandle setSpout,
-			MethodHandle setNdi, MethodHandle stats) {
+			MethodHandle setNdi, MethodHandle healthy, MethodHandle stats) {
 	}
 
 	private NativeOutput(MemorySegment context) {
@@ -126,6 +126,15 @@ public final class NativeOutput implements AutoCloseable {
 		}
 	}
 
+	/** False once the graphics connection is beyond repair and a new output has to be made. */
+	public boolean healthy() {
+		try {
+			return (int) functions.healthy.invokeExact(context) != 0;
+		} catch (Throwable e) {
+			throw rethrow(e);
+		}
+	}
+
 	public OutputStats stats() {
 		try {
 			functions.stats.invokeExact(context, statsBuffer);
@@ -184,6 +193,7 @@ public final class NativeOutput implements AutoCloseable {
 			handle(library, "s360_cancel", FunctionDescriptor.ofVoid(p, I32)),
 			handle(library, "s360_set_spout", FunctionDescriptor.ofVoid(p, I32, p)),
 			handle(library, "s360_set_ndi", FunctionDescriptor.ofVoid(p, I32, p, I32, I32)),
+			handle(library, "s360_healthy", FunctionDescriptor.of(I32, p)),
 			handle(library, "s360_stats", FunctionDescriptor.ofVoid(p, p)));
 		return functions;
 	}

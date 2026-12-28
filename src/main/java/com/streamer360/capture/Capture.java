@@ -20,6 +20,7 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.state.GameRenderState;
+import net.minecraft.util.profiling.Profiler;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
@@ -44,6 +45,8 @@ public final class Capture {
 	private static @Nullable Face face;
 	private static @Nullable Frustum faceFrustum;
 	private static boolean lastRender = true;
+	private static boolean firstRender = true;
+	private static boolean drawingHand;
 	private static @Nullable Frustum playerFrustum;
 
 	private final OutputService outputs = new OutputService();
@@ -56,6 +59,7 @@ public final class Capture {
 	private long nextLayoutSince;
 	private boolean wasActive;
 	private boolean brokenThisSession;
+	private long retryAt;
 	private Info info = Info.NONE;
 
 	/** The view being drawn, or null when the game draws for its own window. */
@@ -66,6 +70,19 @@ public final class Capture {
 	/** Whether this is the frame's last level render, the one that also does the frame's housekeeping. */
 	public static boolean lastRender() {
 		return lastRender;
+	}
+
+	/** Whether this is the frame's first level render, the one that also draws what the other faces share. */
+	public static boolean firstRender() {
+		return firstRender;
+	}
+
+	public static boolean drawingHand() {
+		return drawingHand;
+	}
+
+	public static @Nullable Frustum faceFrustum() {
+		return faceFrustum;
 	}
 
 	public static void setPlayerFrustum(Frustum frustum) {
@@ -102,7 +119,7 @@ public final class Capture {
 
 	/** Whether pictures are being made, so the world behind the player has to be prepared as well. */
 	public boolean wanted() {
-		return Streamer360.config().anyOutput() && !brokenThisSession;
+		return Streamer360.config().anyOutput() && (!brokenThisSession || System.nanoTime() - retryAt > 0);
 	}
 
 	/** The outputs were switched on or off by the player: a failed capture gets another chance. */
@@ -129,9 +146,11 @@ public final class Capture {
 		}
 		try {
 			capture(renderer, game, config);
+			brokenThisSession = false;
 		} catch (RuntimeException e) {
-			Streamer360.LOGGER.error("Capturing failed; it stays off until an output is switched on again", e);
+			if (!brokenThisSession) Streamer360.LOGGER.error("Capturing failed; trying again every two seconds", e);
 			brokenThisSession = true;
+			retryAt = System.nanoTime() + 2_000_000_000L;
 			info = new Info(Method.NONE, 0, 0, 0, 0, e.getMessage() == null ? e.toString() : e.getMessage(), false);
 		}
 	}
@@ -222,7 +241,6 @@ public final class Capture {
 		// make them anew twice a frame, so the player's view is then put together from the faces.
 		boolean viewFromFaces = shaders && gameView;
 		List<Face> faces = Face.plan(config, max, shaders, viewFromFaces);
-		keepFaces(faces);
 		if (traced != null) {
 			traced.destroyBuffers();
 			traced = null;
@@ -233,6 +251,13 @@ public final class Capture {
 		Matrix4f playerView = scene.gameView();
 		Matrix4f playerProjection = scene.gameProjection();
 		Matrix4f surroundings = surroundings(config, state);
+		if (viewFromFaces) {
+			int streamed = 0;
+			for (Face f : Face.plan(config, max, true, false)) streamed |= 1 << f.index();
+			int needed = streamed | Face.seen(new Matrix4f(playerProjection).mul(playerView), surroundings);
+			faces.removeIf(f -> (needed & 1 << f.index()) == 0);
+		}
+		keepFaces(faces);
 		boolean drawGame = gameView && !viewFromFaces;
 		// The game's texture filter takes several samples of its own; averaging several pixels does the same already.
 		boolean filterTextures = state.optionsRenderState.textureFiltering == TextureFilteringMethod.RGSS && config.renderScale < 150;
@@ -247,6 +272,7 @@ public final class Capture {
 				camera.projectionMatrix.set(current.projection(playerProjection));
 				camera.viewRotationMatrix.getUnnormalizedRotation(camera.orientation).conjugate();
 				face = current;
+				firstRender = i == 0;
 				lastRender = !drawGame && i == faces.size() - 1;
 				faceFrustum = new Frustum(camera.viewRotationMatrix, cullingProjection(current, camera.depthFar));
 				faceFrustum.prepare(camera.pos.x, camera.pos.y, camera.pos.z);
@@ -265,7 +291,7 @@ public final class Capture {
 		} finally {
 			face = null;
 			faceFrustum = null;
-			lastRender = true;
+			firstRender = lastRender = true;
 			target(renderer, window);
 			scene.restore();
 			globals(renderer, state, window, state.optionsRenderState.textureFiltering == TextureFilteringMethod.RGSS);
@@ -273,11 +299,25 @@ public final class Capture {
 		if (drawGame) {
 			scene.beforeRender(false);
 			game.run();
-		} else if (!gameView) {
+		} else if (viewFromFaces) {
+			drawHand(renderer, state);
+		} else {
 			projector.showIn(window, picture);
 		}
 		StageTimes.mark("window");
 		info = new Info(Method.FACES, faces.size(), faces.getFirst().width(), picture.width, picture.height, "", false);
+	}
+
+	/** The hand and what covers the player's view, over a view put together from the faces. */
+	private static void drawHand(GameRenderer renderer, GameRenderState state) {
+		drawingHand = true;
+		Profiler.get().push("hand");
+		try {
+			((GameRendererAccessor) renderer).s360$render3dHud(state.levelRenderState.cameraRenderState,
+				state.levelRenderState.playerRenderState, state.optionsRenderState, false);
+		} finally {
+			drawingHand = false;
+		}
 	}
 
 	/** An ordinary near-to-far projection: the game's own has them swapped, which its frustum test does not expect. */
@@ -314,8 +354,8 @@ public final class Capture {
 			entry.getValue().destroyBuffers();
 			return true;
 		});
-		needed.forEach((key, f) -> faceTargets.computeIfAbsent(key, k -> new TextureTarget("360 Streamer face", f.width(),
-			f.height(), GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT)));
+		needed.forEach((key, f) -> faceTargets.computeIfAbsent(key, k -> new FaceTarget("360 Streamer face", f.width(),
+			f.height())));
 	}
 
 	private void freeFaces() {

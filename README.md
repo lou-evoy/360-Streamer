@@ -7,6 +7,9 @@ For Minecraft 26.4.1 with Fabric, on Windows.
 ![Equirectangular, ray traced with Radiante](docs/equirect-ray-traced.jpg)
 *Ray traced with Radiante: one render for the whole picture.*
 
+![Equirectangular, with Iris and the BSL shader pack](docs/equirect-iris.jpg)
+*With Iris and the BSL shader pack.*
+
 ![Equirectangular, Minecraft's own look](docs/equirect.jpg)
 *Minecraft's own look.*
 
@@ -15,7 +18,7 @@ For Minecraft 26.4.1 with Fabric, on Windows.
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for Minecraft 26.4.1.
 2. Put these into the `mods` folder of that installation:
    - [Fabric API](https://modrinth.com/mod/fabric-api) for 26.4.1
-   - `360-streamer-2.1.0+26.4.1.jar`, built as described [below](#building)
+   - `360-streamer-2.2.0+26.4.1.jar`, built as described [below](#building)
 3. For NDI, install the free [NDI Tools](https://ndi.video/tools/), which bring the NDI runtime. Spout needs nothing.
 4. Start the game, open a world and press **F8**.
 
@@ -27,9 +30,15 @@ Mods for older Minecraft versions, version 1 of this mod included, must not be i
 | --- | --- | --- |
 | Minecraft's own | nothing | Five or six views, joined without visible seams |
 | Ray traced | [Radiante](https://github.com/Gabrieli2806/Radiante-26.3-Fabric) | **One** render: every pixel's ray goes straight to its place in the 360° picture, so light is the same all around |
-| Shader packs | [Sodium](https://modrinth.com/mod/sodium) and [Iris](https://modrinth.com/mod/iris) | Six views. Not tested yet, see below |
+| Shader packs | [Sodium](https://modrinth.com/mod/sodium) and [Iris](https://modrinth.com/mod/iris) | Five or six views, with shadows drawn once for all of them |
 
 Radiante does not work together with Sodium or Iris, so use separate installations (or profiles) for them.
+
+Sodium is worth installing for Minecraft's own look too: streaming is then about 1.3 times as fast.
+
+With a shader pack, open its settings and switch off what imitates a flat camera or builds on earlier frames: vignette,
+temporal anti-aliasing (TAA), motion blur, depth of field, lens flare and automatic exposure. Each view gets these by
+itself, which can show where two views meet.
 
 The first time you stream with Radiante, it prepares its 360° camera. That can take a minute or so, and until it is
 done the stream shows Minecraft's own look. The mod selects a Radiante shader pack called *360 Streamer*, made from the
@@ -72,6 +81,16 @@ chunks of render distance, with the game's own frame limit out of the way:
 
 The game's limit (Video Settings, Max Framerate) also limits the stream. If it is too slow, lower the render scale first.
 
+With Sodium, Iris and the BSL v10 shader pack, on the same laptop at 100% render scale and 12 chunks of render distance:
+
+| Picture | Window | BSL as it comes | BSL with shadows, TAA and light shafts off |
+| --- | --- | --- | --- |
+| 4096 fisheye, 210° | normal game | 26 | 50 |
+| 4096 fisheye, 210° | streamed picture | 27 | 51 |
+| 4096 x 2048 equirectangular | streamed picture | 51 | 95 |
+
+A shader pack works on every pixel several times, so 200% render scale takes about four times as long with one.
+
 With Radiante, in the same world and on the same laptop, a 4096 fisheye of 210° with DLSS on *Performance*:
 
 | Ray tracer | Ray scale | Window | Frames per second |
@@ -87,8 +106,9 @@ it is not faster than Minecraft's own look.
 
 ## Known limits
 
-- Iris has support in the code but has not been tested yet. Shader packs that work on the finished image (bloom,
-  vignettes, temporal anti-aliasing) treat each view by itself and can leave visible edges between them.
+- Iris was tested with version 1.12.5, Sodium 0.9.4 and BSL v10. Other packs should work, but effects on the finished
+  image treat each view by itself and can leave visible edges, see [Choosing a look](#choosing-a-look).
+- While streaming with a shader pack, the hand in the game's window has Minecraft's own look.
 - With Radiante, the normal game view in the window is traced in the same render as the 360° picture, at a lower
   resolution, so it is less sharp than usual.
 - Radiante's frame generation is paused while streaming: its extra frames only exist in the window and cannot be
@@ -118,7 +138,8 @@ Then copy `native/build/Release/s360.dll` to `src/main/resources/natives`. `s360
 
 `gradlew runClientGameTest` tests everything in the real game: it hangs coloured blocks around the player and checks
 where they are in the picture, also in what Spout and NDI receivers get. Add `-Pbackend=opengl` or `-Pbackend=vulkan`
-to choose the graphics system. With `-Pcase=radiante-stream -Pworld=folder -PextraMods=folder` it streams a copy of a
+to choose the graphics system. `-Pcase=iris -Pworld=folder -PextraMods=folder` measures
+the speed with Sodium and Iris in a copy of a world. With `-Pcase=radiante-stream -Pworld=folder -PextraMods=folder` it streams a copy of a
 world through Radiante while switching outputs and rebuilding shaders.
 
 ## Licence
