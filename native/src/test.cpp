@@ -94,11 +94,10 @@ static int receiveSpout(const char* name, const char* path) {
         unsigned w = receiver.GetSenderWidth(), h = receiver.GetSenderHeight();
         if (!receiver.ReceiveImage(image.empty() ? nullptr : image.data(), w, h, false)) continue;
         if (receiver.IsUpdated()) image.assign(size_t(receiver.GetSenderWidth()) * receiver.GetSenderHeight() * 4, 0), fresh = 0;
-        else if (++fresh > 90) {
+        else if (++fresh > 10) {
             // ReceiveImage hands over the texture's own order; an RGBA sender has red first.
             if (receiver.GetSenderFormat() == DXGI_FORMAT_R8G8B8A8_UNORM)
                 for (size_t p = 0; p < image.size(); p += 4) std::swap(image[p], image[p + 2]);
-            printf("%.0f fps, ", receiver.GetSenderFps());
             return save(path, image.data(), w, h, w * 4);
         }
     }

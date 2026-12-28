@@ -26,6 +26,8 @@ fabricApi {
 loom.runs.configureEach {
 	if (project.hasProperty('backend')) programArgs '--graphicsBackend', project.property('backend')
 	if (project.hasProperty('extraMods')) property 'fabric.addMods', file(project.property('extraMods')).path
+	if (project.hasProperty('world')) property 's360.world', file(project.property('world')).path
+	property 's360.timing', project.findProperty('case') == 'speed' ? 'true' : 'false'
 	property 's360.case', project.findProperty('case') ?: 'all'
 	property 's360.receiver', file('native/build/Release/s360_test.exe').path
 	property 's360.shots', file('build/shots').path
@@ -52,6 +54,7 @@ tasks.register('runJarTest', net.fabricmc.loom.task.prod.ClientProductionRunTask
 	runDir = layout.buildDirectory.dir('run/jarTest')
 	if (project.hasProperty('play')) { // The jar to try out by hand: gradlew runJarTest -Pplay="World name"
 		programArgs.addAll('--quickPlaySingleplayer', project.property('play'))
+		jvmArgs.add('-Ds360.logStats=true')
 	} else jvmArgs.addAll('-Dfabric.client.gametest', '-Ds360.case=fisheye,equirect',
 		"-Ds360.receiver=${file('native/build/Release/s360_test.exe').path}", "-Ds360.shots=${file('build/shots-jar').path}")
 }

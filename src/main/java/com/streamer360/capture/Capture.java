@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.TextureFilteringMethod;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -193,6 +194,9 @@ public final class Capture {
 		Matrix4f playerProjection = scene.gameProjection();
 		Matrix4f surroundings = surroundings(config, state);
 		boolean drawGame = gameView && !viewFromFaces;
+		// The game's texture filter takes several samples of its own; averaging several pixels does the same already.
+		boolean filterTextures = state.optionsRenderState.textureFiltering == TextureFilteringMethod.RGSS && config.renderScale < 150;
+		StageTimes.begin();
 		try {
 			for (int i = 0; i < faces.size(); i++) {
 				Face current = faces.get(i);
@@ -207,13 +211,16 @@ public final class Capture {
 				faceFrustum = new Frustum(camera.viewRotationMatrix, cullingProjection(current, camera.depthFar));
 				faceFrustum.prepare(camera.pos.x, camera.pos.y, camera.pos.z);
 				target(renderer, target);
+				globals(renderer, state, target, filterTextures);
 				game.run();
 				target(renderer, window);
+				StageTimes.mark(current.index() == Face.TOP ? "top" : "sides");
 				projector.project(current, target.getColorTextureView(), picture, config, i == 0);
 				if (viewFromFaces) {
 					projector.projectView(current, target.getColorTextureView(), window, playerView, playerProjection,
 						surroundings, i == 0);
 				}
+				StageTimes.mark("project");
 			}
 		} finally {
 			face = null;
@@ -221,6 +228,7 @@ public final class Capture {
 			lastRender = true;
 			target(renderer, window);
 			scene.restore();
+			globals(renderer, state, window, state.optionsRenderState.textureFiltering == TextureFilteringMethod.RGSS);
 		}
 		if (drawGame) {
 			scene.beforeRender(false);
@@ -228,6 +236,7 @@ public final class Capture {
 		} else if (!gameView) {
 			projector.showIn(window, picture);
 		}
+		StageTimes.mark("window");
 		info = new Info(Method.FACES, faces.size(), faces.getFirst().width(), picture.width, picture.height, "");
 	}
 
@@ -244,6 +253,13 @@ public final class Capture {
 		Matrix4f view = new Matrix4f();
 		if (config.format == StreamConfig.Format.FISHEYE) view.rotateX((float) Math.toRadians(config.domeTilt));
 		return view.rotateY((float) Math.toRadians(yaw - 180));
+	}
+
+	/** What the game told its shaders at the start of the frame, for a picture of another size: lines follow it. */
+	private static void globals(GameRenderer renderer, GameRenderState state, RenderTarget target, boolean filterTextures) {
+		((GameRendererAccessor) renderer).s360$globalSettings().update(target.width, target.height,
+			state.optionsRenderState.glintStrength, state.levelRenderState.gameTime, state.levelRenderState.worldPartialTicks,
+			state.optionsRenderState.menuBackgroundBlurriness, state.levelRenderState.cameraRenderState.pos, filterTextures);
 	}
 
 	private static void target(GameRenderer renderer, RenderTarget target) {

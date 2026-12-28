@@ -4,6 +4,6 @@
   "version": "1",
   "name": "360 Streamer tests",
   "environment": "client",
-  "entrypoints": { "fabric-client-gametest": ["com.streamer360.test.PictureTest", "com.streamer360.test.LandscapeTest"] },
+  "entrypoints": { "client": ["com.streamer360.test.StatsLog"], "fabric-client-gametest": ["com.streamer360.test.PictureTest", "com.streamer360.test.LandscapeTest", "com.streamer360.test.SpeedTest"] },
   "depends": { "streamer360": "*" }
 }

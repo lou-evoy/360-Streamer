@@ -46,7 +46,7 @@ public final class PictureTest implements FabricClientGameTest {
 		// Radiante offers downloads over the title screen.
 		context.waitTicks(20);
 		context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
-		if (System.getProperty("s360.case", "all").equals("landscape")) return;
+		if (System.getProperty("s360.case", "all").matches("landscape|speed")) return;
 		try {
 			Files.createDirectories(SHOTS);
 		} catch (IOException e) {

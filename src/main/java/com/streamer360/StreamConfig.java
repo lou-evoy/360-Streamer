@@ -30,7 +30,7 @@ public final class StreamConfig {
 	public boolean followYaw = true;
 	public int yawOffset = 0;
 	/** Resolution of the rendered faces against what the output needs, in percent. */
-	public int renderScale = 200;
+	public int renderScale = 100;
 	/** Resolution rays are traced at against the output's, in percent. */
 	public int rayScale = 50;
 	public boolean blockOutline = false;

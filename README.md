@@ -15,7 +15,7 @@ For Minecraft 26.4.1 with Fabric, on Windows.
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for Minecraft 26.4.1.
 2. Put these into the `mods` folder of that installation:
    - [Fabric API](https://modrinth.com/mod/fabric-api) for 26.4.1
-   - `360-streamer-2.0.0+26.4.1.jar`, built as described [below](#building)
+   - `360-streamer-2.0.1+26.4.1.jar`, built as described [below](#building)
 3. For NDI, install the free [NDI Tools](https://ndi.video/tools/), which bring the NDI runtime. Spout needs nothing.
 4. Start the game, open a world and press **F8**.
 
@@ -48,7 +48,7 @@ In TouchDesigner, use a *Syphon Spout In* TOP or an *NDI In* TOP and pick `Minec
 | Setting | What it does |
 | --- | --- |
 | Size | The size of the streamed picture. What is rendered is chosen to match it |
-| Render scale | 200% (the default) renders four times the pixels and averages them, for smooth edges. **4096 at 200% gives what 8192 scaled down would**, with a quarter of the data to send. Lower it for speed |
+| Render scale | 100% (the default) matches the streamed picture. 200% renders four times the pixels and averages them for smoother edges: **4096 at 200% gives what 8192 scaled down would**, with a quarter of the data to send. It is the setting that costs the most speed |
 | Ray scale | The same for Radiante, where 50% is the default. Higher is sharper and much slower |
 | Field of view | How much the dome shows; 180° ends at the horizon |
 | Dome tilt | Leans the dome's centre from straight up towards the front |
@@ -61,16 +61,17 @@ While streaming, the game keeps running at full speed when it is left alone, min
 
 ### Speed
 
-Measured on a laptop with a GeForce RTX 5060, 12 chunks of render distance, in one spot of one world:
+Measured on a laptop with a GeForce RTX 5060, streaming a 4096 fisheye of 210° over Spout from a world with 16
+chunks of render distance, with the game's own frame limit out of the way:
 
-| Picture | Streamed frames per second |
+| Render scale | Streamed frames per second |
 | --- | --- |
-| Fisheye 4096, render scale 100% | about 250 |
-| Fisheye 4096, render scale 200% | about 190 |
-| Fisheye 8192, render scale 100% | 60 to 100 |
-| Fisheye 4096, Radiante, ray scale 50% | about 65 |
-| Equirectangular 4096, Radiante, ray scale 50% | about 55 |
-| Fisheye 4096, Radiante, ray scale 100% | about 10 |
+| 100% | about 195 |
+| 200% | about 125 |
+
+The game's limit (Video Settings, Max Framerate) also limits the stream. If it is too slow, lower the render scale first. With Radiante, a 4096 fisheye of 180° at 50% ray scale ran at about 65
+in another world, and at about 10 with 100%. Ray tracing in one render makes the light consistent; it is not faster than
+Minecraft's own look.
 
 ## Known limits
 
