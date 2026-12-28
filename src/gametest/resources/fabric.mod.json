@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "streamer360-test",
+  "version": "1",
+  "name": "360 Streamer tests",
+  "environment": "client",
+  "entrypoints": { "fabric-client-gametest": ["com.streamer360.test.PictureTest", "com.streamer360.test.LandscapeTest"] },
+  "depends": { "streamer360": "*" }
+}

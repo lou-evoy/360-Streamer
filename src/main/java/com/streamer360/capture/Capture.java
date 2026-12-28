@@ -1,0 +1,290 @@
+package com.streamer360.capture;
+
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.streamer360.StreamConfig;
+import com.streamer360.Streamer360;
+import com.streamer360.compat.IrisCompat;
+import com.streamer360.compat.RadianteCompat;
+import com.streamer360.mixin.GameRendererAccessor;
+import com.streamer360.output.OutputService;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.state.GameRenderState;
+import org.joml.Matrix4f;
+import org.jspecify.annotations.Nullable;
+
+/** Draws the world all around the player and turns it into the picture that is streamed. Render thread only. */
+public final class Capture {
+	/** How the last picture was made, for the settings screen. */
+	public enum Method { NONE, TRACED, FACES }
+
+	public record Info(Method method, int faces, int faceSize, int width, int height, String note) {
+		static final Info NONE = new Info(Method.NONE, 0, 0, 0, 0, "");
+	}
+
+	private static @Nullable Face face;
+	private static @Nullable Frustum faceFrustum;
+	private static boolean lastRender = true;
+	private static @Nullable Frustum playerFrustum;
+
+	private final OutputService outputs = new OutputService();
+	private final Projector projector = new Projector();
+	private final Map<Long, RenderTarget> faceTargets = new HashMap<>();
+	private @Nullable RenderTarget picture;
+	private @Nullable RenderTarget traced;
+	private boolean wasActive;
+	private boolean brokenThisSession;
+	private Info info = Info.NONE;
+
+	/** The view being drawn, or null when the game draws for its own window. */
+	public static @Nullable Face face() {
+		return face;
+	}
+
+	/** Whether this is the frame's last level render, the one that also does the frame's housekeeping. */
+	public static boolean lastRender() {
+		return lastRender;
+	}
+
+	public static void setPlayerFrustum(Frustum frustum) {
+		playerFrustum = frustum;
+	}
+
+	public static @Nullable Frustum playerFrustum() {
+		return playerFrustum;
+	}
+
+	public static ObjectArrayList<SectionRenderDispatcher.RenderSection> cullSections(
+			ObjectArrayList<SectionRenderDispatcher.RenderSection> sections) {
+		Frustum frustum = faceFrustum;
+		if (frustum == null) return sections;
+		ObjectArrayList<SectionRenderDispatcher.RenderSection> seen = new ObjectArrayList<>(sections.size() / 3 + 16);
+		for (SectionRenderDispatcher.RenderSection section : sections) {
+			if (frustum.isVisible(section.getBoundingBox())) seen.add(section);
+		}
+		return seen;
+	}
+
+	public OutputService outputs() {
+		return outputs;
+	}
+
+	public Info info() {
+		return info;
+	}
+
+	/** The last finished picture, its first row at the top. */
+	public @Nullable RenderTarget picture() {
+		return picture;
+	}
+
+	/** Whether pictures are being made, so the world behind the player has to be prepared as well. */
+	public boolean wanted() {
+		return Streamer360.config().anyOutput() && !brokenThisSession;
+	}
+
+	/** The outputs were switched on or off by the player: a failed capture gets another chance. */
+	public void retry() {
+		brokenThisSession = false;
+	}
+
+	/** In place of the game's own level render; {@code game} is that render. */
+	public void renderLevel(GameRenderer renderer, Runnable game) {
+		StreamConfig config = Streamer360.config();
+		outputs.update(config);
+		boolean active = wanted();
+		if (active != wasActive) {
+			wasActive = active;
+			// The game picks visible terrain again only when the view turns, which would leave gaps until then.
+			Minecraft.getInstance().levelRenderer.sectionOcclusionGraph().invalidate();
+			if (!active) release();
+		}
+		if (!active) {
+			info = Info.NONE;
+			game.run();
+			return;
+		}
+		try {
+			capture(renderer, game, config);
+		} catch (RuntimeException e) {
+			Streamer360.LOGGER.error("Capturing failed; it stays off until an output is switched on again", e);
+			brokenThisSession = true;
+			info = new Info(Method.NONE, 0, 0, 0, 0, e.getMessage() == null ? e.toString() : e.getMessage());
+		}
+	}
+
+	private void capture(GameRenderer renderer, Runnable game, StreamConfig config) {
+		int max = RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSize();
+		int width = Math.min(config.width(), max);
+		int height = Math.min(config.height(), max);
+		boolean tracing = RadianteCompat.isTracing();
+		if (tracing && !RadianteCompat.ready()) {
+			info = new Info(Method.NONE, 0, 0, width, height, RadianteCompat.status());
+			game.run();
+			return;
+		}
+		RenderTarget window = renderer.mainRenderTarget();
+		picture = resized(picture, "360 Streamer picture", width, height, false);
+		if (tracing) {
+			traceOnce(renderer, game, config, window);
+		} else {
+			drawFaces(renderer, game, config, window, max);
+		}
+		outputs.send(picture.getColorTextureView(), config);
+	}
+
+	private void traceOnce(GameRenderer renderer, Runnable game, StreamConfig config, RenderTarget window) {
+		int tracedWidth = Math.max(256, picture.width * config.rayScale / 100 & ~7);
+		int tracedHeight = Math.max(128, picture.height * config.rayScale / 100 & ~7);
+		traced = resized(traced, "360 Streamer traced", tracedWidth, tracedHeight, true);
+		freeFaces();
+		GameRenderState state = renderer.gameRenderState();
+		SceneState scene = new SceneState(state);
+		Matrix4f playerView = scene.gameView();
+		Matrix4f playerProjection = scene.gameProjection();
+		Matrix4f surroundings = surroundings(config, state);
+		try {
+			scene.hidePlayerEffects();
+			// The hand is traced with the scene, so the tracer has to believe that it is hidden.
+			state.guiRenderState.isHudHidden = true;
+			var camera = state.levelRenderState.cameraRenderState;
+			camera.viewRotationMatrix.set(surroundings);
+			camera.projectionMatrix.set(RadianteCompat.projection(camera.projectionMatrix, config));
+			target(renderer, traced);
+			game.run();
+		} finally {
+			target(renderer, window);
+			scene.restore();
+		}
+		projector.finish(traced.getColorTextureView(), picture, config);
+		if (config.windowView == StreamConfig.WindowView.GAME) {
+			projector.viewInto(window, picture, config, playerView, playerProjection, surroundings);
+		} else {
+			projector.showIn(window, picture);
+		}
+		info = new Info(Method.TRACED, 1, tracedWidth, picture.width, picture.height, "");
+	}
+
+	private void drawFaces(GameRenderer renderer, Runnable game, StreamConfig config, RenderTarget window, int max) {
+		boolean shaders = IrisCompat.shadersInUse();
+		boolean gameView = config.windowView == StreamConfig.WindowView.GAME;
+		// A shader pack's buffers follow the size drawn at. Switching to the window's size and back every frame would
+		// make them anew twice a frame, so the player's view is then put together from the faces.
+		boolean viewFromFaces = shaders && gameView;
+		List<Face> faces = Face.plan(config, max, shaders, viewFromFaces);
+		keepFaces(faces);
+		if (traced != null) {
+			traced.destroyBuffers();
+			traced = null;
+		}
+		GameRenderState state = renderer.gameRenderState();
+		SceneState scene = new SceneState(state);
+		var camera = state.levelRenderState.cameraRenderState;
+		Matrix4f playerView = scene.gameView();
+		Matrix4f playerProjection = scene.gameProjection();
+		Matrix4f surroundings = surroundings(config, state);
+		boolean drawGame = gameView && !viewFromFaces;
+		try {
+			for (int i = 0; i < faces.size(); i++) {
+				Face current = faces.get(i);
+				RenderTarget target = faceTargets.get(key(current.width(), current.height()));
+				scene.beforeRender(i == 0);
+				scene.hidePlayerEffects();
+				camera.viewRotationMatrix.set(current.view().mul(surroundings));
+				camera.projectionMatrix.set(current.projection(playerProjection));
+				camera.viewRotationMatrix.getUnnormalizedRotation(camera.orientation).conjugate();
+				face = current;
+				lastRender = !drawGame && i == faces.size() - 1;
+				faceFrustum = new Frustum(camera.viewRotationMatrix, cullingProjection(current, camera.depthFar));
+				faceFrustum.prepare(camera.pos.x, camera.pos.y, camera.pos.z);
+				target(renderer, target);
+				game.run();
+				target(renderer, window);
+				projector.project(current, target.getColorTextureView(), picture, config, i == 0);
+				if (viewFromFaces) {
+					projector.projectView(current, target.getColorTextureView(), window, playerView, playerProjection,
+						surroundings, i == 0);
+				}
+			}
+		} finally {
+			face = null;
+			faceFrustum = null;
+			lastRender = true;
+			target(renderer, window);
+			scene.restore();
+		}
+		if (drawGame) {
+			scene.beforeRender(false);
+			game.run();
+		} else if (!gameView) {
+			projector.showIn(window, picture);
+		}
+		info = new Info(Method.FACES, faces.size(), faces.getFirst().width(), picture.width, picture.height, "");
+	}
+
+	/** An ordinary near-to-far projection: the game's own has them swapped, which its frustum test does not expect. */
+	private static Matrix4f cullingProjection(Face face, float far) {
+		float near = 0.05F;
+		return new Matrix4f().frustum(face.left() * near, face.rightEdge() * near, face.bottom() * near, face.top() * near,
+			near, far);
+	}
+
+	/** From the world to the space the picture is made in: its front where the player looks, its top at the dome's centre. */
+	private static Matrix4f surroundings(StreamConfig config, GameRenderState state) {
+		float yaw = config.yawOffset + (config.followYaw ? state.levelRenderState.cameraRenderState.yRot : 180);
+		Matrix4f view = new Matrix4f();
+		if (config.format == StreamConfig.Format.FISHEYE) view.rotateX((float) Math.toRadians(config.domeTilt));
+		return view.rotateY((float) Math.toRadians(yaw - 180));
+	}
+
+	private static void target(GameRenderer renderer, RenderTarget target) {
+		((GameRendererAccessor) renderer).s360$setMainRenderTarget(target);
+	}
+
+	private void keepFaces(List<Face> faces) {
+		Map<Long, Face> needed = new HashMap<>();
+		for (Face f : faces) needed.put(key(f.width(), f.height()), f);
+		faceTargets.entrySet().removeIf(entry -> {
+			if (needed.containsKey(entry.getKey())) return false;
+			entry.getValue().destroyBuffers();
+			return true;
+		});
+		needed.forEach((key, f) -> faceTargets.computeIfAbsent(key, k -> new TextureTarget("360 Streamer face", f.width(),
+			f.height(), GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT)));
+	}
+
+	private void freeFaces() {
+		faceTargets.values().forEach(RenderTarget::destroyBuffers);
+		faceTargets.clear();
+	}
+
+	private static long key(int width, int height) {
+		return (long) width << 32 | height;
+	}
+
+	private static RenderTarget resized(@Nullable RenderTarget target, String name, int width, int height, boolean depth) {
+		if (target != null && target.width == width && target.height == height) return target;
+		if (target != null) target.destroyBuffers();
+		return new TextureTarget(name, width, height, GpuFormat.RGBA8_UNORM, depth ? GpuFormat.D32_FLOAT : null);
+	}
+
+	private void release() {
+		freeFaces();
+		if (picture != null) picture.destroyBuffers();
+		if (traced != null) traced.destroyBuffers();
+		picture = traced = null;
+	}
+
+	public void close() {
+		outputs.close();
+	}
+}

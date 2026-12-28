@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "streamer360",
+  "version": "${version}",
+  "name": "360 Streamer",
+  "description": "Streams Minecraft as a live 360° fisheye dome or equirectangular image over Spout and NDI.",
+  "authors": ["lou-evoy"],
+  "contact": {
+    "homepage": "https://github.com/lou-evoy/360-Streamer",
+    "sources": "https://github.com/lou-evoy/360-Streamer",
+    "issues": "https://github.com/lou-evoy/360-Streamer/issues"
+  },
+  "license": "CC0-1.0",
+  "icon": "assets/streamer360/icon.png",
+  "environment": "client",
+  "entrypoints": { "client": ["com.streamer360.Streamer360"] },
+  "mixins": ["streamer360.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "minecraft": "~26.4",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

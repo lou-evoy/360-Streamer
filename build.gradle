@@ -1,0 +1,70 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+version = "${mod_version}+${minecraft_version}"
+group = maven_group
+base { archivesName = archives_base_name }
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+}
+
+// Tests in the real game: gradlew runClientGameTest [-Pbackend=opengl|vulkan] [-PextraMods=folder] [-Pcase=name]
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'streamer360-test'
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
+loom.runs.configureEach {
+	if (project.hasProperty('backend')) programArgs '--graphicsBackend', project.property('backend')
+	if (project.hasProperty('extraMods')) property 'fabric.addMods', file(project.property('extraMods')).path
+	property 's360.case', project.findProperty('case') ?: 'all'
+	property 's360.receiver', file('native/build/Release/s360_test.exe').path
+	property 's360.shots', file('build/shots').path
+}
+
+jar { from('LICENSE', 'THIRD-PARTY.md') }
+
+// The same test on the finished jar in a game without the development tools: gradlew runJarTest
+configurations { jarTestMods { transitive = false } }
+dependencies {
+	jarTestMods "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+	// Not part of the Fabric API that players download.
+	jarTestMods fabricApi.module("fabric-client-gametest-api-v1", fabric_api_version)
+}
+
+tasks.register('gametestJar', Jar) {
+	from sourceSets.gametest.output
+	archiveClassifier = 'gametest'
+	destinationDirectory = layout.buildDirectory.dir('gametest')
+}
+
+tasks.register('runJarTest', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	mods.from(jar, gametestJar, configurations.jarTestMods)
+	runDir = layout.buildDirectory.dir('run/jarTest')
+	if (project.hasProperty('play')) { // The jar to try out by hand: gradlew runJarTest -Pplay="World name"
+		programArgs.addAll('--quickPlaySingleplayer', project.property('play'))
+	} else jvmArgs.addAll('-Dfabric.client.gametest', '-Ds360.case=fisheye,equirect',
+		"-Ds360.receiver=${file('native/build/Release/s360_test.exe').path}", "-Ds360.shots=${file('build/shots-jar').path}")
+}
+
+processResources {
+	def props = [version: project.version]
+	inputs.properties props
+	filesMatching('fabric.mod.json') { expand props }
+}
+
+tasks.withType(JavaCompile).configureEach { options.release = 25 }
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}

@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "package": "com.streamer360.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "CameraMixin",
+    "FramerateLimitTrackerMixin",
+    "FrontendGpuDeviceAccessor",
+    "GameRendererAccessor",
+    "GameRendererMixin",
+    "LevelExtractorMixin",
+    "LevelRendererMixin",
+    "MinecraftMixin",
+    "SingleQuadParticleMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}
