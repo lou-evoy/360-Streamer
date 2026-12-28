@@ -21,6 +21,7 @@ public final class Plugin implements IMixinConfigPlugin {
 	@Override
 	public boolean shouldApplyMixin(String target, String mixin) {
 		if (Boolean.getBoolean("s360.plain")) return false; // For comparing speed and pictures.
+		if (mixin.contains("Times") || mixin.contains("Stages")) return Boolean.getBoolean("s360.timing");
 		return FabricLoader.getInstance().isModLoaded(target.startsWith("net.irisshaders.") ? "iris" : "sodium");
 	}
 

@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 public final class StageTimes {
 	private static final boolean ON = Boolean.getBoolean("s360.timing");
 	private static final int FRAMES = 4;
-	private static final int MARKS = 32;
+	private static final int MARKS = 512;
 
 	private static GpuQueryPool pool;
 	@SuppressWarnings("unchecked")
@@ -37,7 +37,7 @@ public final class StageTimes {
 	}
 
 	/** The end of a stage, which began at the mark before. */
-	static void mark(String stage) {
+	public static void mark(String stage) {
 		if (!ON || names[frame].size() == MARKS) return;
 		long now = System.nanoTime();
 		if (!stage.isEmpty()) sums.computeIfAbsent(stage, s -> new double[2])[1] += now - cpuMark;

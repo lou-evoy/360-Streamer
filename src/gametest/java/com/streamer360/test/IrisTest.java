@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.streamer360.StreamConfig;
 import com.streamer360.Streamer360;
 import com.streamer360.capture.StageTimes;
+import com.streamer360.compat.ShadowReuse;
 import com.streamer360.output.OutputStats;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
@@ -46,6 +47,42 @@ public final class IrisTest implements FabricClientGameTest {
 		context.waitTicks(20 * 10);
 
 		if (which.startsWith("iris-sheep")) sheep(context);
+		if (which.startsWith("iris-quick")) {
+			context.runOnClient(minecraft -> minecraft.options.renderDistance().set(16));
+			context.waitTicks(100);
+			measure(context, "game in window", config -> config.ndi = true);
+			picture(context, which + "-fisheye");
+			context.takeScreenshot(which + "-window");
+			// The same shadows from a map drawn 1.5 blocks away and from a new one.
+			context.runOnClient(minecraft -> {
+				ShadowReuse.hold = true;
+			});
+			context.waitTicks(5);
+			context.runOnClient(minecraft -> {
+				var player = minecraft.player;
+				player.setPos(player.getX() + 1.2, player.getY() + 0.5, player.getZ() + 0.9);
+				player.setNoGravity(true);
+				player.setOldPosAndRot();
+			});
+			context.waitTicks(5);
+			picture(context, which + "-held");
+			context.runOnClient(minecraft -> {
+				ShadowReuse.hold = false;
+			});
+			context.waitTicks(5);
+			picture(context, which + "-fresh");
+			for (String more : System.getProperty("s360.more", "").split(",")) {
+				if (more.isEmpty()) continue;
+				int value = Integer.parseInt(more.substring(1));
+				measure(context, more, config -> {
+					if (more.charAt(0) == 's') config.renderScale = value;
+					if (more.charAt(0) == 'c') Minecraft.getInstance().options.renderDistance().set(value);
+				});
+				if (more.charAt(0) == 's') picture(context, which + "-" + more);
+			}
+			leave(context);
+			return;
+		}
 		measure(context, "shaders, not streaming", config -> { });
 		measure(context, "shaders, game in window", config -> config.ndi = true);
 		picture(context, which + "-fisheye");
@@ -75,6 +112,10 @@ public final class IrisTest implements FabricClientGameTest {
 		measure(context, "no shaders, fisheye", config -> config.format = StreamConfig.Format.FISHEYE);
 		measure(context, "no shaders, not streaming", config -> config.ndi = false);
 
+		leave(context);
+	}
+
+	private static void leave(ClientGameTestContext context) {
 		context.runOnClient(Minecraft::disconnectWithSavingScreen);
 		context.waitFor(minecraft -> minecraft.level == null && minecraft.getSingleplayerServer() == null, 20 * 60);
 		context.waitTicks(40);

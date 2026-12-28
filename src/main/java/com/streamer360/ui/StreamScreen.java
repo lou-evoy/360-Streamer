@@ -111,7 +111,7 @@ public final class StreamScreen extends Screen {
 		y += ROW;
 		// Only what does something with the renderer in use.
 		if (!RadianteCompat.inUse()) {
-			slider(right, y, "scale", 50, 200, 10, config.renderScale, value -> value + "%", value -> config.renderScale = value);
+			slider(right, y, "scale", 50, 200, 5, config.renderScale, value -> value + "%", value -> config.renderScale = value);
 			y += ROW;
 		} else {
 			if (RadianteCompat.fluxAvailable()) {

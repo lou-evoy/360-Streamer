@@ -7,9 +7,11 @@
     "IrisFrameUniformsMixin",
     "IrisHandMixin",
     "IrisMixin",
+    "IrisPassTimesMixin",
     "IrisPipelineMixin",
     "IrisPreviousMatrixMixin",
     "IrisShadowMixin",
+    "IrisStagesMixin",
     "SodiumChunkRendererMixin",
     "SodiumUniformsMixin"
   ],

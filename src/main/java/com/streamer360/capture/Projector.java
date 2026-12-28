@@ -32,6 +32,7 @@ final class Projector {
 	private static final int EQUIRECT = 1;
 	private static final int FISHEYE = 2;
 	private static final int WINDOW = 3;
+	private static final int SHARPEN_BELOW = Integer.getInteger("s360.sharpenBelow", 100);
 	private static final int BLOCK_SIZE = 8 * 16;
 	private static final Vector4f BLACK = new Vector4f(0, 0, 0, 1);
 
@@ -55,8 +56,8 @@ final class Projector {
 		Block block = new Block();
 		block.mode = mode(config);
 		block.halfAngle = halfAngle(config);
-		// A view finer than the picture is averaged down, not skipped through.
-		block.samples = config.renderScale > 100 ? 2 : 1;
+		// A view finer than the picture is averaged down, not skipped through; a coarser one is sharpened as it is enlarged.
+		block.samples = config.renderScale > 100 ? 2 : config.renderScale < SHARPEN_BELOW ? 0 : 1;
 		block.face(face);
 		block.size(picture.width, picture.height);
 		draw(FACE, "360 face", view, picture, block, first, area(face, config, picture.width, picture.height));
