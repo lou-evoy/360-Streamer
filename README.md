@@ -36,6 +36,10 @@ Radiante does not work together with Sodium or Iris, so use separate installatio
 
 Sodium is worth installing for Minecraft's own look too: streaming is then about 1.3 times as fast.
 
+Lithium, FerriteCore, ImmediatelyFast, EntityCulling and BadOptimizations were tested together with it and leave the
+picture intact. They save work for the processor; with a shader pack the graphics card sets the speed, so they hardly
+change the frame rate there. Leave out Dynamic FPS: it slows the game down while another window is in front.
+
 With a shader pack, open its settings and switch off what imitates a flat camera or builds on earlier frames: vignette,
 temporal anti-aliasing (TAA), motion blur, depth of field, lens flare and automatic exposure. Each view gets these by
 itself, which can show where two views meet.

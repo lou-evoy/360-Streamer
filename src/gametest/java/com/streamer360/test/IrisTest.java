@@ -45,6 +45,7 @@ public final class IrisTest implements FabricClientGameTest {
 		context.waitFor(minecraft -> minecraft.level != null && minecraft.player != null && minecraft.gui.screen() == null, 20 * 60);
 		context.waitTicks(20 * 10);
 
+		if (which.startsWith("iris-sheep")) sheep(context);
 		measure(context, "shaders, not streaming", config -> { });
 		measure(context, "shaders, game in window", config -> config.ndi = true);
 		picture(context, which + "-fisheye");
@@ -78,6 +79,24 @@ public final class IrisTest implements FabricClientGameTest {
 		context.waitFor(minecraft -> minecraft.level == null && minecraft.getSingleplayerServer() == null, 20 * 60);
 		context.waitTicks(40);
 		context.setScreen(TitleScreen::new);
+	}
+
+	/** A ring of sheep, to see that nothing leaves out those the player does not face. */
+	private static void sheep(ClientGameTestContext context) {
+		context.runOnClient(minecraft -> {
+			var server = minecraft.getSingleplayerServer();
+			var player = minecraft.player;
+			server.execute(() -> {
+				var source = server.createCommandSourceStack().withSuppressedOutput();
+				for (int i = 0; i < 16; i++) {
+					double angle = Math.PI * i / 8;
+					server.getCommands().performPrefixedCommand(source, String.format(java.util.Locale.ROOT,
+						"summon sheep %.2f %.2f %.2f {NoAI:1b,NoGravity:1b,Color:%db}", player.getX() + 4 * Math.cos(angle),
+						player.getY() + 1.5, player.getZ() + 4 * Math.sin(angle), i));
+				}
+			});
+		});
+		context.waitTicks(60);
 	}
 
 	private static void shaders(boolean on) {
