@@ -11,7 +11,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
-import org.lwjgl.sdl.SDLVideo;
 
 /** What each setting costs, in a copy of a world: gradlew runClientGameTest -Pcase=speed -Pworld=folder */
 public final class SpeedTest implements FabricClientGameTest {
@@ -25,7 +24,6 @@ public final class SpeedTest implements FabricClientGameTest {
 			minecraft.options.enableVsync().set(false);
 			minecraft.options.textureFiltering().set(net.minecraft.client.TextureFilteringMethod.RGSS);
 			minecraft.options.framerateLimit().set(260);
-			SDLVideo.SDL_SetWindowSize(minecraft.getWindow().handle(), 1920, 1080);
 			StreamConfig config = Streamer360.config();
 			config.spout = config.ndi = false;
 			config.fisheyeSize = 4096;
@@ -33,6 +31,7 @@ public final class SpeedTest implements FabricClientGameTest {
 			config.renderScale = 200;
 			minecraft.createWorldOpenFlows().openWorld("speed", () -> { });
 		});
+		context.getInput().resizeWindow(1920, 1080);
 		context.waitFor(minecraft -> minecraft.level != null && minecraft.player != null && minecraft.gui.screen() == null, 20 * 60);
 		context.waitTicks(20 * 15);
 
@@ -65,7 +64,7 @@ public final class SpeedTest implements FabricClientGameTest {
 		System.out.println("S360    ms, card/thread: " + context.computeOnClient(minecraft -> com.streamer360.capture.StageTimes.report()));
 	}
 
-	private static void copy(Path from, Path to) {
+	static void copy(Path from, Path to) {
 		try (Stream<Path> files = Files.walk(from)) {
 			for (Path file : (Iterable<Path>) files::iterator) {
 				Path target = to.resolve(from.relativize(file).toString());

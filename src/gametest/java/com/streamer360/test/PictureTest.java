@@ -46,7 +46,7 @@ public final class PictureTest implements FabricClientGameTest {
 		// Radiante offers downloads over the title screen.
 		context.waitTicks(20);
 		context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
-		if (System.getProperty("s360.case", "all").matches("landscape|speed")) return;
+		if (System.getProperty("s360.case", "all").matches("(landscape|speed|radiante.*)")) return;
 		try {
 			Files.createDirectories(SHOTS);
 		} catch (IOException e) {
@@ -135,6 +135,8 @@ public final class PictureTest implements FabricClientGameTest {
 			config.spout = config.ndi = true;
 			change.accept(config);
 		});
+		// A new size is taken over a little later when traced.
+		if (EXPECTED == Capture.Method.TRACED) context.waitTicks(20);
 		context.waitFor(minecraft -> Streamer360.capture().info().width() == width
 			&& Streamer360.capture().info().method() == EXPECTED, 20 * 200);
 		context.waitTicks(40);

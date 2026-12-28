@@ -28,6 +28,19 @@ final class VulkanBridge implements GpuBridge {
 		this.vk = device.vkDevice();
 	}
 
+	static long videoMemory(VkDevice vk) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			VkPhysicalDeviceMemoryProperties memory = VkPhysicalDeviceMemoryProperties.calloc(stack);
+			VK10.vkGetPhysicalDeviceMemoryProperties(vk.getPhysicalDevice(), memory);
+			long most = 0;
+			for (int i = 0; i < memory.memoryHeapCount(); i++) {
+				VkMemoryHeap heap = memory.memoryHeaps(i);
+				if ((heap.flags() & VK10.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) most = Math.max(most, heap.size());
+			}
+			return most;
+		}
+	}
+
 	@Override
 	public byte[] luid() {
 		try (MemoryStack stack = MemoryStack.stackPush()) {

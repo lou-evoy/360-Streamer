@@ -140,6 +140,11 @@ public final class OutputService {
 			config.ndi ? channel : OutputStats.Channel.OFF);
 	}
 
+	/** The graphics card's own memory in bytes, or 0 when it is not known. */
+	public static long videoMemory() {
+		return ((FrontendGpuDeviceAccessor) RenderSystem.getDevice()).s360$backend() instanceof VulkanDevice device ? VulkanBridge.videoMemory(device.vkDevice()) : 0;
+	}
+
 	private static GpuBridge createBridge() {
 		GpuDeviceBackend backend = ((FrontendGpuDeviceAccessor) RenderSystem.getDevice()).s360$backend();
 		return backend instanceof VulkanDevice device ? new VulkanBridge(device) : new OpenGlBridge();

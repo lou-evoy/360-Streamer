@@ -15,7 +15,7 @@ For Minecraft 26.4.1 with Fabric, on Windows.
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for Minecraft 26.4.1.
 2. Put these into the `mods` folder of that installation:
    - [Fabric API](https://modrinth.com/mod/fabric-api) for 26.4.1
-   - `360-streamer-2.0.1+26.4.1.jar`, built as described [below](#building)
+   - `360-streamer-2.1.0+26.4.1.jar`, built as described [below](#building)
 3. For NDI, install the free [NDI Tools](https://ndi.video/tools/), which bring the NDI runtime. Spout needs nothing.
 4. Start the game, open a world and press **F8**.
 
@@ -49,7 +49,8 @@ In TouchDesigner, use a *Syphon Spout In* TOP or an *NDI In* TOP and pick `Minec
 | --- | --- |
 | Size | The size of the streamed picture. What is rendered is chosen to match it |
 | Render scale | 100% (the default) matches the streamed picture. 200% renders four times the pixels and averages them for smoother edges: **4096 at 200% gives what 8192 scaled down would**, with a quarter of the data to send. It is the setting that costs the most speed |
-| Ray scale | The same for Radiante, where 50% is the default. Higher is sharper and much slower |
+| Ray tracer | With Radiante: *Full* is its path tracer, *Fast* its lighter tracer Flux, which looks close to it and is about twice as fast |
+| Ray scale | What render scale is for Radiante, where 50% is the default. Higher is sharper and much slower |
 | Field of view | How much the dome shows; 180° ends at the horizon |
 | Dome tilt | Leans the dome's centre from straight up towards the front |
 | Turn with player | Off keeps north at the front |
@@ -69,15 +70,32 @@ chunks of render distance, with the game's own frame limit out of the way:
 | 100% | about 195 |
 | 200% | about 125 |
 
-The game's limit (Video Settings, Max Framerate) also limits the stream. If it is too slow, lower the render scale first. With Radiante, a 4096 fisheye of 180° at 50% ray scale ran at about 65
-in another world, and at about 10 with 100%. Ray tracing in one render makes the light consistent; it is not faster than
-Minecraft's own look.
+The game's limit (Video Settings, Max Framerate) also limits the stream. If it is too slow, lower the render scale first.
+
+With Radiante, in the same world and on the same laptop, a 4096 fisheye of 210° with DLSS on *Performance*:
+
+| Ray tracer | Ray scale | Window | Frames per second |
+| --- | --- | --- | --- |
+| Full, Ray Reconstruction | 50% | normal game | 26 |
+| Full, Ray Reconstruction | 25% | normal game | 60 |
+| Fast | 50% | normal game | 59 |
+| Fast | 50% | streamed picture | 78 |
+| Fast | 25% | normal game | 120 |
+
+NDI sends at most the rate chosen for it, 60 by default. Ray tracing in one render makes the light the same all around;
+it is not faster than Minecraft's own look.
 
 ## Known limits
 
 - Iris has support in the code but has not been tested yet. Shader packs that work on the finished image (bloom,
   vignettes, temporal anti-aliasing) treat each view by itself and can leave visible edges between them.
-- With Radiante, the normal game view in the window is cut out of the 360° picture and is less sharp than usual.
+- With Radiante, the normal game view in the window is traced in the same render as the 360° picture, at a lower
+  resolution, so it is less sharp than usual.
+- Radiante's frame generation is paused while streaming: its extra frames only exist in the window and cannot be
+  streamed. It comes back when the outputs are off.
+- Changing sizes or switching outputs on and off makes Radiante rebuild, which holds the game up for a few seconds.
+- Ray tracing needs a lot of graphics memory. When the chosen size does not fit, the mod traces a smaller picture and
+  scales it up to the streamed size; F8 says so. On an 8 GB card that happens with an 8192 fisheye.
 - NDI compresses on the processor. By default it is limited to 4096 pixels of width and 60 frames per second.
 
 ## Building
@@ -100,7 +118,8 @@ Then copy `native/build/Release/s360.dll` to `src/main/resources/natives`. `s360
 
 `gradlew runClientGameTest` tests everything in the real game: it hangs coloured blocks around the player and checks
 where they are in the picture, also in what Spout and NDI receivers get. Add `-Pbackend=opengl` or `-Pbackend=vulkan`
-to choose the graphics system.
+to choose the graphics system. With `-Pcase=radiante-stream -Pworld=folder -PextraMods=folder` it streams a copy of a
+world through Radiante while switching outputs and rebuilding shaders.
 
 ## Licence
 

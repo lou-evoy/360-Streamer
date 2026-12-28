@@ -27,6 +27,7 @@ loom.runs.configureEach {
 	if (project.hasProperty('backend')) programArgs '--graphicsBackend', project.property('backend')
 	if (project.hasProperty('extraMods')) property 'fabric.addMods', file(project.property('extraMods')).path
 	if (project.hasProperty('world')) property 's360.world', file(project.property('world')).path
+	if (project.hasProperty('seed')) property 's360.seed', file(project.property('seed')).path
 	property 's360.timing', project.findProperty('case') == 'speed' ? 'true' : 'false'
 	property 's360.case', project.findProperty('case') ?: 'all'
 	property 's360.receiver', file('native/build/Release/s360_test.exe').path

@@ -33,6 +33,10 @@
   "streamer360.yaw.tooltip": "Turns the picture to the right.",
   "streamer360.scale": "Render scale",
   "streamer360.scale.tooltip": "For Minecraft's own look and Iris shaders. 100% matches the streamed picture; 200% renders four times the pixels for smoother edges.",
+  "streamer360.tracer": "Ray tracer",
+  "streamer360.tracer.full": "Full (PT)",
+  "streamer360.tracer.fast": "Fast (Flux)",
+  "streamer360.tracer.tooltip": "Which of Radiante's two ray tracers draws. Flux looks close to the full one and is about twice as fast. The first switch prepares shaders for a minute or so.",
   "streamer360.rays": "Ray scale",
   "streamer360.rays.tooltip": "For Radiante ray tracing: the size traced against the size streamed. The rest is scaled up. Lower is much faster.",
   "streamer360.outline": "Block outline",
@@ -44,6 +48,8 @@
   "streamer360.state.stalled": "No frames are arriving",
   "streamer360.state.no_world": "Waiting for a world",
   "streamer360.how.traced": "Ray traced in one pass at %s px",
+  "streamer360.how.limited": "Ray traced at %s px, all that fits in memory",
   "streamer360.how.faces": "%s views at %s px",
-  "streamer360.dropped": "%s of %s frames dropped"
+  "streamer360.dropped": "%s of %s frames dropped",
+  "streamer360.generation_paused": "Frame generation paused while streaming"
 }

@@ -28,8 +28,17 @@ public final class Capture {
 	/** How the last picture was made, for the settings screen. */
 	public enum Method { NONE, TRACED, FACES }
 
-	public record Info(Method method, int faces, int faceSize, int width, int height, String note) {
-		static final Info NONE = new Info(Method.NONE, 0, 0, 0, 0, "");
+	public record Info(Method method, int faces, int faceSize, int width, int height, String note, boolean limited) {
+		static final Info NONE = new Info(Method.NONE, 0, 0, 0, 0, "", false);
+	}
+
+	/** Pixels of the player's view for each of the surroundings', when both are traced together. */
+	private static final double WINDOW_SHARE = 0.22;
+
+	private static final long SETTLE_NANOS = 400_000_000L;
+
+	/** The sizes of the traced picture's two parts. */
+	private record Layout(int width, int height, int stripWidth, int stripHeight) {
 	}
 
 	private static @Nullable Face face;
@@ -42,6 +51,9 @@ public final class Capture {
 	private final Map<Long, RenderTarget> faceTargets = new HashMap<>();
 	private @Nullable RenderTarget picture;
 	private @Nullable RenderTarget traced;
+	private @Nullable Layout layout;
+	private @Nullable Layout nextLayout;
+	private long nextLayoutSince;
 	private boolean wasActive;
 	private boolean brokenThisSession;
 	private Info info = Info.NONE;
@@ -103,6 +115,7 @@ public final class Capture {
 		StreamConfig config = Streamer360.config();
 		outputs.update(config);
 		boolean active = wanted();
+		RadianteCompat.pauseFrameGeneration(active);
 		if (active != wasActive) {
 			wasActive = active;
 			// The game picks visible terrain again only when the view turns, which would leave gaps until then.
@@ -119,7 +132,7 @@ public final class Capture {
 		} catch (RuntimeException e) {
 			Streamer360.LOGGER.error("Capturing failed; it stays off until an output is switched on again", e);
 			brokenThisSession = true;
-			info = new Info(Method.NONE, 0, 0, 0, 0, e.getMessage() == null ? e.toString() : e.getMessage());
+			info = new Info(Method.NONE, 0, 0, 0, 0, e.getMessage() == null ? e.toString() : e.getMessage(), false);
 		}
 	}
 
@@ -129,7 +142,7 @@ public final class Capture {
 		int height = Math.min(config.height(), max);
 		boolean tracing = RadianteCompat.isTracing();
 		if (tracing && !RadianteCompat.ready()) {
-			info = new Info(Method.NONE, 0, 0, width, height, RadianteCompat.status());
+			info = new Info(Method.NONE, 0, 0, width, height, RadianteCompat.status(), false);
 			game.run();
 			return;
 		}
@@ -144,9 +157,35 @@ public final class Capture {
 	}
 
 	private void traceOnce(GameRenderer renderer, Runnable game, StreamConfig config, RenderTarget window) {
-		int tracedWidth = Math.max(256, picture.width * config.rayScale / 100 & ~7);
-		int tracedHeight = Math.max(128, picture.height * config.rayScale / 100 & ~7);
-		traced = resized(traced, "360 Streamer traced", tracedWidth, tracedHeight, true);
+		// A card that runs out of memory gets slower than a frame a second, so what does not fit is traced smaller.
+		double pixels = (double) picture.width * picture.height * config.rayScale * config.rayScale / 10_000
+			* (config.windowView == StreamConfig.WindowView.GAME ? 1 + WINDOW_SHARE : 1);
+		double share = Math.min(1, Math.sqrt(RadianteCompat.affordablePixels((long) picture.width * picture.height) / pixels));
+		int width = Math.max(256, (int) (picture.width * config.rayScale / 100 * share) & ~7);
+		int height = Math.max(128, (int) (picture.height * config.rayScale / 100 * share) & ~7);
+		// The player's own view is traced in the same pass, in a strip after the surroundings. It gets about as many pixels
+		// as the corners around the dome save.
+		int stripWidth = 0;
+		int stripHeight = 0;
+		if (config.windowView == StreamConfig.WindowView.GAME) {
+			double shape = (double) window.width / window.height;
+			double across = Math.min(Math.sqrt(WINDOW_SHARE * width * height * shape), Math.min(window.width, width));
+			stripWidth = Math.max(64, (int) across & ~7);
+			stripHeight = Math.max(64, (int) (stripWidth / shape) & ~7);
+		}
+		// Every new size makes Radiante build its pipeline again, about a second each: a slider being dragged or a window
+		// being resized is waited out.
+		Layout wanted = new Layout(width, height, stripWidth, stripHeight);
+		if (!wanted.equals(nextLayout)) {
+			nextLayout = wanted;
+			nextLayoutSince = System.nanoTime();
+		}
+		if (layout == null || System.nanoTime() - nextLayoutSince > SETTLE_NANOS) layout = wanted;
+		width = layout.width;
+		height = layout.height;
+		stripWidth = layout.stripWidth;
+		stripHeight = layout.stripHeight;
+		traced = resized(traced, "360 Streamer traced", width, height + stripHeight, true);
 		freeFaces();
 		GameRenderState state = renderer.gameRenderState();
 		SceneState scene = new SceneState(state);
@@ -155,24 +194,25 @@ public final class Capture {
 		Matrix4f surroundings = surroundings(config, state);
 		try {
 			scene.hidePlayerEffects();
-			// The hand is traced with the scene, so the tracer has to believe that it is hidden.
-			state.guiRenderState.isHudHidden = true;
+			// The hand is traced with the scene, and only the player's own view has a place for it.
+			if (stripHeight == 0) state.guiRenderState.isHudHidden = true;
 			var camera = state.levelRenderState.cameraRenderState;
 			camera.viewRotationMatrix.set(surroundings);
-			camera.projectionMatrix.set(RadianteCompat.projection(camera.projectionMatrix, config));
+			camera.projectionMatrix.set(RadianteCompat.projection(playerProjection, config, (float) stripWidth / width,
+				(float) stripHeight / traced.height, new Matrix4f(surroundings).mul(new Matrix4f(playerView).invert())));
 			target(renderer, traced);
 			game.run();
 		} finally {
 			target(renderer, window);
 			scene.restore();
 		}
-		projector.finish(traced.getColorTextureView(), picture, config);
-		if (config.windowView == StreamConfig.WindowView.GAME) {
-			projector.viewInto(window, picture, config, playerView, playerProjection, surroundings);
+		projector.finish(traced, height, picture, config);
+		if (stripHeight > 0) {
+			projector.showStrip(traced, stripWidth, stripHeight, window);
 		} else {
 			projector.showIn(window, picture);
 		}
-		info = new Info(Method.TRACED, 1, tracedWidth, picture.width, picture.height, "");
+		info = new Info(Method.TRACED, 1, width, picture.width, picture.height, "", share < 1);
 	}
 
 	private void drawFaces(GameRenderer renderer, Runnable game, StreamConfig config, RenderTarget window, int max) {
@@ -237,7 +277,7 @@ public final class Capture {
 			projector.showIn(window, picture);
 		}
 		StageTimes.mark("window");
-		info = new Info(Method.FACES, faces.size(), faces.getFirst().width(), picture.width, picture.height, "");
+		info = new Info(Method.FACES, faces.size(), faces.getFirst().width(), picture.width, picture.height, "", false);
 	}
 
 	/** An ordinary near-to-far projection: the game's own has them swapped, which its frustum test does not expect. */
@@ -298,6 +338,7 @@ public final class Capture {
 		if (picture != null) picture.destroyBuffers();
 		if (traced != null) traced.destroyBuffers();
 		picture = traced = null;
+		layout = null;
 	}
 
 	public void close() {

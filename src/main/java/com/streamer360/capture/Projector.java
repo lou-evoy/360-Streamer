@@ -74,36 +74,35 @@ final class Projector {
 		draw(FACE, "360 window from face", view, window, block, first);
 	}
 
-	/** A traced picture is one already: it is scaled, trimmed to the circle and turned the way video is stored. */
-	void finish(GpuTextureView traced, RenderTarget picture, StreamConfig config) {
+	/** The first rows of a traced picture are one already: they are scaled, trimmed to the circle and turned the way video is stored. */
+	void finish(RenderTarget traced, int rows, RenderTarget picture, StreamConfig config) {
 		Block block = new Block();
-		block.mode = 0;
 		block.samples = config.format == StreamConfig.Format.FISHEYE ? 1 : 0;
 		block.size(picture.width, picture.height);
+		block.bounds.set(0, 0, 1, (float) rows / traced.height);
+		block.first.set(1, 1, -1, 0);
+		draw(PICTURE, "360 finish", traced.getColorTextureView(), picture, block, true);
+	}
+
+	/** The player's own view, which was traced after the surroundings. */
+	void showStrip(RenderTarget traced, int width, int height, RenderTarget window) {
+		Block block = new Block();
+		block.size(window.width, window.height);
+		block.bounds.set(0, (float) (traced.height - height) / traced.height, (float) width / traced.width,
+			(float) height / traced.height);
 		block.first.set(1, 1, 1, 0);
-		draw(PICTURE, "360 finish", traced, picture, block, true);
+		draw(PICTURE, "360 window", traced.getColorTextureView(), window, block, true);
 	}
 
 	/** The whole picture in the window, with bars where its shape differs. */
 	void showIn(RenderTarget window, RenderTarget picture) {
 		Block block = new Block();
-		block.mode = 0;
 		block.size(window.width, window.height);
+		block.bounds.set(0, 0, 1, 1);
 		float windowShape = (float) window.width / window.height;
 		float pictureShape = (float) picture.width / picture.height;
-		block.first.set(Math.max(1, windowShape / pictureShape), Math.max(1, pictureShape / windowShape), 1, 0);
+		block.first.set(Math.max(1, windowShape / pictureShape), Math.max(1, pictureShape / windowShape), -1, 0);
 		draw(PICTURE, "360 preview", picture.getColorTextureView(), window, block, true);
-	}
-
-	/** The player's own view in the window, taken from the finished picture. */
-	void viewInto(RenderTarget window, RenderTarget picture, StreamConfig config, Matrix4f playerView,
-			Matrix4f playerProjection, Matrix4f surroundings) {
-		Block block = new Block();
-		block.mode = mode(config);
-		block.halfAngle = halfAngle(config);
-		block.size(window.width, window.height);
-		block.window(playerView, playerProjection, surroundings);
-		draw(PICTURE, "360 window", picture.getColorTextureView(), window, block, true);
 	}
 
 	private static int mode(StreamConfig config) {

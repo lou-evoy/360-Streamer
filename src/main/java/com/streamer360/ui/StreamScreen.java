@@ -109,9 +109,17 @@ public final class StreamScreen extends Screen {
 		y += ROW;
 		slider(right, y, "yaw", -180, 180, 5, config.yawOffset, value -> value + "°", value -> config.yawOffset = value);
 		y += ROW;
-		slider(right, y, "scale", 50, 200, 10, config.renderScale, value -> value + "%", value -> config.renderScale = value);
-		y += ROW;
-		if (RadianteCompat.installed()) {
+		// Only what does something with the renderer in use.
+		if (!RadianteCompat.inUse()) {
+			slider(right, y, "scale", 50, 200, 10, config.renderScale, value -> value + "%", value -> config.renderScale = value);
+			y += ROW;
+		} else {
+			if (RadianteCompat.fluxAvailable()) {
+				add(CycleButton.<Boolean>builder(fast -> tr(fast ? "tracer.fast" : "tracer.full"), RadianteCompat.usesFlux())
+					.withValues(false, true)
+					.create(right, y, columnWidth, 20, tr("tracer"), (button, fast) -> RadianteCompat.useFlux(fast)), "tracer");
+				y += ROW;
+			}
 			slider(right, y, "rays", 25, 100, 5, config.rayScale, value -> value + "%", value -> config.rayScale = value);
 			y += ROW;
 		}
@@ -221,13 +229,14 @@ public final class StreamScreen extends Screen {
 	private void picture(GuiGraphicsExtractor graphics, int x, int y, OutputStats stats) {
 		Capture.Info info = Streamer360.capture().info();
 		if (info.method() == Capture.Method.NONE) return;
-		Component how = info.method() == Capture.Method.TRACED ? Component.translatable("streamer360.how.traced", info.faceSize())
+		Component how = info.method() == Capture.Method.TRACED ? Component.translatable(info.limited() ? "streamer360.how.limited" : "streamer360.how.traced", info.faceSize())
 			: Component.translatable("streamer360.how.faces", info.faces(), info.faceSize());
 		graphics.text(font, how, x, y, DIM);
 		if (stats.submitted() > 0) {
 			graphics.text(font, Component.translatable("streamer360.dropped", stats.dropped(), stats.submitted() + stats.dropped()),
 				x, y + 11, DIM);
 		}
+		if (RadianteCompat.frameGenerationPaused()) graphics.text(font, tr("generation_paused"), x, y + 22, DIM);
 	}
 
 	@Override
