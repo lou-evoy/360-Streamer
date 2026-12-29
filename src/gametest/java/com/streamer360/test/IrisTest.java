@@ -136,6 +136,7 @@ public final class IrisTest implements FabricClientGameTest {
 				picture(context, which + "-at" + time + where);
 				context.takeScreenshot(which + "-window-at" + time + where);
 			}
+			context.runOnClient(minecraft -> minecraft.options.cloudStatus().set(net.minecraft.client.CloudStatus.FANCY));
 			measure(context, "look, equirect", config -> config.format = StreamConfig.Format.EQUIRECT);
 			picture(context, which + "-equirect");
 			leave(context);

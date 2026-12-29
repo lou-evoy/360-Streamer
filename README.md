@@ -14,7 +14,7 @@ For Minecraft 26.4.1 with Fabric, on Windows.
 *Minecraft's own look.*
 
 ![Equirectangular, Minecraft's look with shadows and clouds](docs/equirect-look.jpg)
-*The same with* Shadows and clouds *switched on.*
+*With* Shadows and clouds *switched on, in another place.*
 
 ## Install
 
@@ -38,7 +38,7 @@ Mods for older Minecraft versions, version 1 of this mod included, must not be i
 
 Radiante does not work together with Sodium or Iris, so use separate installations (or profiles) for them.
 
-Sodium is worth installing for Minecraft's own look too: streaming is then about 1.3 times as fast.
+Sodium is worth installing for Minecraft's own look too: depending on the place, streaming is up to 1.3 times as fast.
 
 Lithium, FerriteCore, ImmediatelyFast, EntityCulling and BadOptimizations were tested together with it and leave the
 picture intact. They save work for the processor; with a shader pack the graphics card sets the speed, so they hardly
@@ -90,12 +90,13 @@ chunks of render distance, with the game's own frame limit out of the way:
 
 The game's limit (Video Settings, Max Framerate) also limits the stream. If it is too slow, lower the render scale first.
 
-*Shadows and clouds* with Sodium, on the same laptop at 100% render scale and 16 chunks:
+*Shadows and clouds* with Sodium, on the same laptop at 100% render scale and 16 chunks, in different places (open water is
+the slowest):
 
 | Picture | Off | On |
 | --- | --- | --- |
-| Fisheye 4096, 210° | about 225 | about 115 |
-| Equirectangular 4096 × 2048 | not measured | about 145 |
+| Fisheye 4096, 210° | 200 to 230 | 100 to 125 |
+| Equirectangular 4096 × 2048 | 235 to 265 | 115 to 165 |
 
 With Sodium, Iris and the BSL v10 shader pack, on the same laptop at 100% render scale and 12 chunks of render distance:
 
@@ -163,7 +164,8 @@ Then copy `native/build/Release/s360.dll` to `src/main/resources/natives`. `s360
 
 `gradlew runClientGameTest` tests everything in the real game: it hangs coloured blocks around the player and checks
 where they are in the picture, also in what Spout and NDI receivers get. Add `-Pbackend=opengl` or `-Pbackend=vulkan`
-to choose the graphics system. `-Pcase=iris -Pworld=folder -PextraMods=folder` measures
+to choose the graphics system. With `-Pcase=look-all -Pworld=folder -PextraMods=folder` it tests *Shadows and clouds*:
+whether anything flickers, scenes by day, night and in rain, switching while streaming, and speed. `-Pcase=iris -Pworld=folder -PextraMods=folder` measures
 the speed with Sodium and Iris in a copy of a world. With `-Pcase=radiante-stream -Pworld=folder -PextraMods=folder` it streams a copy of a
 world through Radiante while switching outputs and rebuilding shaders.
 
