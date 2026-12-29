@@ -110,13 +110,18 @@ float cloudShade(vec3 p) {
 
 // The small picture of the rays, from its points at the same distance as this one.
 float rays(float far) {
-    vec2 size = vec2(textureSize(RaysSampler, 0));
-    vec2 corner = floor(texCoord * size - 0.5) + 1.0;
-    vec4 light = textureGather(RaysSampler, corner / size, 0);
-    vec4 there = textureGather(RaysSampler, corner / size, 1);
-    vec4 apart = abs(there - far) / (min(there, far) + 0.001);
-    vec4 weight = step(1e-6, there) / (0.01 + apart * apart * 8.0);
-    return dot(light, weight) / max(dot(weight, vec4(1.0)), 1e-6);
+    ivec2 last = textureSize(RaysSampler, 0) - 1;
+    ivec2 corner = ivec2(floor(texCoord * vec2(last + 1) - 0.5));
+    float sum = 0.0;
+    float weight = 1e-6;
+    for (int i = 0; i < 4; i++) {
+        vec2 r = texelFetch(RaysSampler, clamp(corner + ivec2(i & 1, i >> 1), ivec2(0), last), 0).rg;
+        float apart = abs(r.g - far) / (min(r.g, far) + 0.001);
+        float w = step(1e-6, r.g) / (0.01 + apart * apart * 8.0);
+        sum += r.r * w;
+        weight += w;
+    }
+    return sum / weight;
 }
 
 void main() {
@@ -199,7 +204,6 @@ void main() {
         if (Backdrop.w > 0.5) {
             // Sun, moon and stars lie on one even colour; the sky takes its place.
             vec3 body = (color - Backdrop.rgb) / max(1.0 - Backdrop.rgb, 0.1) * smoothstep(-0.02, 0.05, look.y);
-            body = mix(body, vec3(dot(body, vec3(0.2, 0.4, 0.2))), Backdrop.w - 1.0); // Rain is not blue.
             body *= unpainted(look);
             color = skyColor(look);
             if (Horizon.w > 0.0) { body += stars(look) * Horizon.w * smoothstep(0.02, 0.35, look.y); }
@@ -224,7 +228,7 @@ void main() {
     // Richer colours, bark and leaves in the shade kept from going black, and what is too bright eases into white.
     float grey = dot(color, vec3(0.3, 0.59, 0.11));
     if (raw > 0.0) { color *= 1.0 + 0.60 * day * exp(-grey * 11.0); }
-    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day - 0.45 * clamp(Backdrop.w - 1.0, 0.0, 1.0)), 0.0);
+    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day - 0.35 * clamp(Backdrop.w - 1.0, 0.0, 1.0)), 0.0);
     color = mix(color, color * color * (3.0 - 2.0 * min(color, 1.0)), 0.14 * day);
     if (raw > 0.0) { color = mix(color, 0.8 + 0.2 * (1.0 - exp((0.8 - color) * 5.0)), step(0.8, color)); }
 
