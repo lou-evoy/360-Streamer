@@ -16,9 +16,11 @@ uniform sampler2D CloudsSampler;
 uniform sampler2D RaysSampler;
 uniform sampler2D PastSampler;
 uniform sampler2D PastRaysSampler;
+uniform sampler2D WaveSampler;
 uniform sampler2D WeatherSampler;
 
 #include <streamer360:look_water.glsl>
+#include <streamer360:look_lava.glsl>
 
 layout(location = 0) in vec2 texCoord;
 
@@ -166,10 +168,19 @@ void main() {
         // Written by the terrain's shaders, see compat/TerrainMarks.java.
         float mark = texelFetch(InSampler, pixel, 0).a;
         float lamp = clamp((1.0 - mark) / 0.4, 0.0, 1.0);
-        shine = mark < 0.45 ? clamp((0.3 - mark) / 0.3, 0.0, 1.0) : 0.0;
+        bool molten = mark > 0.31 && mark < 0.46;
+        shine = mark < 0.31 ? clamp((0.3 - mark) / 0.3, 0.0, 1.0) : 0.0;
+        vec3 centre = pointAt(pixel, size);
+        bool wet = mark > 0.46 && surface.y < 0.0 && Past.x > 0.5 && isWater(centre);
+        vec3 n = wet || Light.w > 0.0 ? normalAt(pixel, size, centre) : vec3(0.0, 1.0, 0.0);
+        wet = wet && n.y > 0.9; // Sides cross that height too.
+        vec3 wave = vec3(0.0);
+        if (wet) {
+            wave = waves(Place.xz + surface.xz, limit, -look.y);
+            if (limit < 48.0) { color = underWater(surface, wave.xy * smoothstep(48.0, 24.0, limit), size, color); }
+        }
         float lit = 0.0;
         if (Light.w > 0.0) {
-            vec3 n = normalAt(pixel, size, pointAt(pixel, size));
             lit = smoothstep(0.0, 0.4, dot(n, Light.xyz));
             float near = 1.0 - smoothstep(ShadeColor.w * 0.8, ShadeColor.w * 0.97, limit);
             if (lit > 0.0 && near > 0.0) {
@@ -183,23 +194,12 @@ void main() {
             color *= mix(vec3(1.0), light, Light.w);
         }
         // Lamps are warm, most of all where the sun is not.
-        color *= 1.0 + vec3(0.68, 0.36, 0.02) * lamp * lamp * lamp * (1.0 - lit * day);
+        color *= 1.0 + vec3(0.68, 0.36, 0.02) * lamp * lamp * lamp * (1.0 - lit * day) * (molten ? 0.0 : 1.0);
         color *= 1.0 + shine * vec3(0.24, 0.20, 0.14);
-        // Still water ends a ninth of a block below the top, which nothing else does.
-        float top = fract(Place.y + pointAt(pixel, size).y);
-        if (mark > 0.45 && surface.y < 0.0 && abs(top - 0.8879) < 0.0035 && Past.x > 0.5) {
-            float foot = limit * 0.0011 / max(-look.y, 0.03);
-            vec3 n = waves(Place.xz + surface.xz, Place.w, foot);
-            float facing = clamp(dot(-look, n), 0.0, 1.0);
-            float back = 0.03 + 0.92 * pow(1.0 - facing, 5.0);
-            vec3 bounce = reflect(look, n);
-            bounce.y = abs(bounce.y) + 0.01;
-            bounce = normalize(bounce);
-            color = mix(vec3(dot(color, vec3(0.3, 0.59, 0.11))), color, 0.62) * vec3(0.52, 0.70, 0.76);
-            color = mix(color, mirrored(surface, bounce), back);
-            float glint = pow(max(dot(bounce, Light.xyz), 0.0), 500.0) * lit * Light.w;
-            color += LightColor.rgb * glint * (0.4 + 0.6 * Depth.w);
-            shine = min(glint, 1.0) * 0.4;
+        if (molten) {
+            shine = lava(color, surface, (0.45 - mark) / 0.13);
+        } else if (wet) {
+            shine = water(color, wave, surface, look, lit) * 0.4;
         }
     } else {
         if (Backdrop.w > 0.5) {
