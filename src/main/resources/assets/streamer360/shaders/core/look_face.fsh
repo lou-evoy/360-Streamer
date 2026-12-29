@@ -13,6 +13,10 @@ uniform sampler2D SunSampler;
 uniform sampler2D CloudSampler;
 uniform sampler2D CloudsSampler;
 uniform sampler2D RaysSampler;
+uniform sampler2D PastSampler;
+uniform sampler2D PastRaysSampler;
+
+#include <streamer360:look_water.glsl>
 
 layout(location = 0) in vec2 texCoord;
 
@@ -97,10 +101,10 @@ float sunlit(vec3 p) {
 // Light through the clouds.
 float cloudShade(vec3 p) {
     if (Clouds.w <= 0.0 || Light.y < 0.05) { return 1.0; }
-    float t = (Clouds.z + 13.0 - p.y) / Light.y;
+    float t = (Clouds.z + 7.0 - p.y) / Light.y;
     if (t < 0.0) { return 1.0; }
     float edge = textureLod(CloudSampler, (Clouds.xy + p.xz + Light.xz * t) / CloudColor.w, 0.0).r;
-    return 1.0 - 0.6 * smoothstep(5.0, -10.0, edge);
+    return 1.0 - 0.5 * smoothstep(6.0, -10.0, edge);
 }
 
 // The small picture of the rays, from its points at the same distance as this one.
@@ -154,7 +158,10 @@ void main() {
     float raw = texelFetch(DepthSampler, pixel, 0).r;
     vec3 ray = toWorld(d);
     float day = Light.w * Depth.w;
+    vec3 look = normalize(ray);
+    float towards = max(dot(look, Light.xyz), 0.0);
     float limit = 6e4;
+    float disc = 0.0;
     float shine = 0.0; // What bloom starts from; kept in the picture's alpha until look_glow.fsh.
     if (raw > 0.0) {
         vec3 surface = ray / dot(d, AxisForward.xyz) * along(raw);
@@ -179,15 +186,39 @@ void main() {
             color *= mix(vec3(1.0), light, Light.w);
         }
         // Lamps are warm, most of all where the sun is not.
-        color *= 1.0 + vec3(0.55, 0.26, 0.02) * lamp * lamp * lamp * (1.0 - lit * day);
-        color *= 1.0 + shine * vec3(0.55, 0.50, 0.45);
+        color *= 1.0 + vec3(0.68, 0.36, 0.02) * lamp * lamp * lamp * (1.0 - lit * day);
+        color *= 1.0 + shine * vec3(0.24, 0.20, 0.14);
+        // Still water ends a ninth of a block below the top, which nothing else does.
+        float top = fract(Place.y + pointAt(pixel, size).y);
+        if (mark > 0.45 && surface.y < 0.0 && abs(top - 0.8879) < 0.0035 && Past.x > 0.5) {
+            float foot = limit * 0.0011 / max(-look.y, 0.03);
+            vec3 n = waves(Place.xz + surface.xz, Place.w, foot);
+            float facing = clamp(dot(-look, n), 0.0, 1.0);
+            float back = 0.03 + 0.92 * pow(1.0 - facing, 5.0);
+            vec3 bounce = reflect(look, n);
+            bounce.y = abs(bounce.y) + 0.01;
+            bounce = normalize(bounce);
+            color = mix(vec3(dot(color, vec3(0.3, 0.59, 0.11))), color, 0.62) * vec3(0.52, 0.70, 0.76);
+            color = mix(color, mirrored(surface, bounce), back);
+            float glint = pow(max(dot(bounce, Light.xyz), 0.0), 500.0) * lit * Light.w;
+            color += LightColor.rgb * glint * (0.4 + 0.6 * Depth.w);
+            shine = min(glint, 1.0) * 0.4;
+        }
     } else {
-        float disc = smoothstep(0.93, 0.965, dot(normalize(ray), Light.xyz)) * smoothstep(0.80, 0.97, min(color.r, min(color.g, color.b)));
+        disc = smoothstep(0.93, 0.965, dot(normalize(ray), Light.xyz)) * smoothstep(0.80, 0.97, min(color.r, min(color.g, color.b)));
         shine = disc * mix(0.35, 1.0, Depth.w) * step(0.0, Light.y);
         // A deeper blue overhead.
         float high = smoothstep(-0.05, 0.75, normalize(ray).y) * (1.0 - disc);
         color *= mix(vec3(1.0), vec3(0.62, 0.78, 0.86), high * day);
+        // A low sun colours its side of the sky.
+        float side = 0.5 + 0.5 * dot(normalize(look.xz + 1e-5), normalize(Light.xz + 1e-5)) * (Depth.w * 2.0 - 1.0);
+        color = mix(color, Dusk.rgb, Dusk.w * 0.60 * side * side * exp(-max(look.y, 0.0) * 3.5) * (1.0 - disc));
     }
+
+    float hidden = mist(look, min(limit, 700.0)) * (1.0 - disc);
+    vec3 air = Fog.rgb + LightColor.rgb * Light.w * (0.05 + 0.20 * Depth.w) * pow(towards, 6.0);
+    color = mix(color, min(air, vec3(1.0)), hidden);
+    shine *= 1.0 - hidden;
 
     // Richer colours, and what is too bright eases into white.
     float grey = dot(color, vec3(0.3, 0.59, 0.11));
@@ -196,15 +227,18 @@ void main() {
     color = mix(color, 0.8 + 0.2 * (1.0 - exp((0.8 - color) * 5.0)), step(0.8, color));
 
     if (Clouds.w > 0.0) {
-        vec4 cloud = textureLod(CloudsSampler, texCoord, 0.0);
-        vec2 slab = cloudSlab(normalize(ray));
+        vec2 half1 = 0.5 / vec2(textureSize(CloudsSampler, 0));
+        vec4 cloud = 0.25 * (textureLod(CloudsSampler, texCoord - half1, 0.0) + textureLod(CloudsSampler, texCoord + half1, 0.0)
+            + textureLod(CloudsSampler, texCoord + vec2(half1.x, -half1.y), 0.0)
+            + textureLod(CloudsSampler, texCoord + vec2(-half1.x, half1.y), 0.0));
+        vec2 slab = cloudSlab(look);
         cloud *= raw > 0.0 ? clamp((limit - slab.x) / 40.0, 0.0, 1.0) : 1.0;
         color = color * (1.0 - cloud.a) + cloud.rgb;
         shine *= 1.0 - cloud.a;
     }
     if (Light.w > 0.0) {
-        vec3 air = min(LightColor.rgb * 0.8 * rays(limit / 1000.0), 1.0);
-        color = 1.0 - (1.0 - min(color, 1.0)) * (1.0 - air);
+        vec3 beams = min(LightColor.rgb * 0.8 * rays(limit / 1000.0), 1.0);
+        color = 1.0 - (1.0 - min(color, 1.0)) * (1.0 - beams);
     }
     fragColor = vec4(clamp(color, 0.0, 1.0) * cover, shine * cover);
 }

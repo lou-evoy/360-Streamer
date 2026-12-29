@@ -22,6 +22,13 @@ layout(std140) uniform S360Look {
     vec4 ShadeColor;  // w: blocks the sun map reaches
     vec4 Clouds;      // the camera's place in the pattern; the clouds' bottom above it; opacity
     vec4 CloudColor;  // w: blocks until the pattern repeats
+    vec4 Dusk;        // the light of a low sun; how much of it there is
+    vec4 Fog;         // its colour; how thick it is at sea level
+    vec4 Place;       // the camera's place, x and z repeating after 1024 blocks; seconds
+    vec4 PastX;       // rows: from the world to the space of the picture before; how far the camera moved since
+    vec4 PastY;
+    vec4 PastZ;
+    vec4 Past;        // that picture's mode and half angle; 1 when there is one
 };
 
 const float PI = 3.14159265358979;
@@ -66,6 +73,14 @@ float along(float depth) {
 
 vec3 sunPlace(vec3 p) {
     return vec3(dot(SunX.xyz, p) + SunX.w, dot(SunY.xyz, p) + SunY.w, dot(SunZ.xyz, p) + SunZ.w);
+}
+
+// How much of what is so far away the mist hides; it is thinner higher up.
+float mist(vec3 ray, float far) {
+    const float HIGH = 38.0;
+    float rise = ray.y * far / HIGH;
+    float mean = abs(rise) < 1e-3 ? 1.0 : (1.0 - exp(-clamp(rise, -40.0, 40.0))) / rise;
+    return 1.0 - exp(-Fog.w * exp(-max(Place.y - 63.0, 0.0) / HIGH) * min(mean, 3.0) * far);
 }
 
 // Same for every frame, so a still picture stays still.

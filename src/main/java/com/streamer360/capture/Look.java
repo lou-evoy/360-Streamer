@@ -32,7 +32,10 @@ import java.util.Optional;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -43,7 +46,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 /**
- * Minecraft's own look with sun shadows, solid clouds, godrays and bloom. The world is drawn as ever; everything here is
+ * Minecraft's own look with sun shadows, solid clouds, water that mirrors, mist, godrays and bloom. The world is drawn as ever; everything here is
  * worked out for the pixels of the finished picture, so it costs the same however many views there are and shows no seams.
  */
 public final class Look {
@@ -57,18 +60,20 @@ public final class Look {
 	public static final float LEAN = 35;
 	private static final float SOUTH = (float) Math.sin(Math.toRadians(LEAN));
 	private static final float UP = (float) Math.cos(Math.toRadians(LEAN));
-	/** Blocks along the side of one cell of the clouds' pattern, twice the game's, and points of the distances in it. */
-	private static final int CELL = 24;
+	/** Blocks along the side of one cell of the clouds' pattern, two and a half times the game's, and points of the distances in it. */
+	private static final int CELL = 30;
 	private static final int POINTS = 4;
 	private static final int GLOW_LEVELS = 6;
-	private static final float GLOW_STRENGTH = 0.27F;
+	private static final float GLOW_STRENGTH = 0.21F;
+	/** What each halving is multiplied by: a glow lies wide around a lamp rather than over its own pattern. */
+	private static final float[] GLOW_SHARE = {0.30F, 1.6F, 1.8F, 1.1F, 1, 1};
 	private static final Vector4f BLACK = new Vector4f(0, 0, 0, 1);
 	private static final Identifier CLOUDS = Identifier.withDefaultNamespace("textures/environment/clouds.png");
 
 	private static final RenderPassLayout FLOATS = RenderPassLayout.simple("360 Glow", GpuFormat.RG11B10_FLOAT);
 	private static final RenderPassLayout RAY = RenderPassLayout.simple("360 Rays", GpuFormat.RG16_FLOAT);
 	private static final RenderPipeline FACE = pipeline("look_face", "S360Look", ColorTargetState.DEFAULT, "InSampler",
-		"DepthSampler", "SunSampler", "CloudSampler", "CloudsSampler", "RaysSampler");
+		"DepthSampler", "SunSampler", "CloudSampler", "CloudsSampler", "RaysSampler", "PastSampler", "PastRaysSampler");
 	private static final RenderPipeline CLOUDS_PASS = pipeline("look_clouds", "S360Look", ColorTargetState.DEFAULT, "CloudSampler");
 	private static final RenderPipeline RAYS = pipeline("look_rays", "S360Look", ColorTargetState.DEFAULT, "DepthSampler",
 		"SunSampler");
@@ -99,15 +104,22 @@ public final class Look {
 	private static final class Buffers {
 		final int width;
 		final int height;
-		final RenderTarget rays;
+		RenderTarget rays;
+		/** The frame before: its distances and, at half the size, the picture itself, for water to mirror. */
+		@Nullable RenderTarget pastRays;
+		@Nullable RenderTarget past;
 		final RenderTarget clouds;
 		final List<RenderTarget> glow = new ArrayList<>();
 
-		Buffers(int width, int height) {
+		Buffers(int width, int height, boolean window) {
 			this.width = width;
 			this.height = height;
 			rays = new TextureTarget("360 rays", Math.max(1, width / 4), Math.max(1, height / 4), GpuFormat.RG16_FLOAT, null);
 			clouds = new TextureTarget("360 clouds", Math.max(1, width / 2), Math.max(1, height / 2), GpuFormat.RGBA8_UNORM, null);
+			if (!window) {
+				pastRays = new TextureTarget("360 past rays", rays.width, rays.height, GpuFormat.RG16_FLOAT, null);
+				past = new TextureTarget("360 past", Math.max(1, width / 2), Math.max(1, height / 2), GpuFormat.RGBA8_UNORM, null);
+			}
 			for (int i = 0, shrink = 4; i < GLOW_LEVELS; i++, shrink *= 2) {
 				glow.add(new TextureTarget("360 glow", Math.max(1, width / shrink), Math.max(1, height / shrink),
 					GpuFormat.RG11B10_FLOAT, null));
@@ -117,6 +129,8 @@ public final class Look {
 		void close() {
 			rays.destroyBuffers();
 			clouds.destroyBuffers();
+			if (pastRays != null) pastRays.destroyBuffers();
+			if (past != null) past.destroyBuffers();
 			glow.forEach(RenderTarget::destroyBuffers);
 		}
 	}
@@ -142,6 +156,19 @@ public final class Look {
 	private final Vector4f shadeColor = new Vector4f();
 	private final Vector4f cloudPlace = new Vector4f();
 	private final Vector4f cloudColor = new Vector4f();
+	private final Vector4f dusk = new Vector4f();
+	private final Vector4f fog = new Vector4f();
+	private final Vector4f place = new Vector4f();
+	private Vec3 camera = Vec3.ZERO;
+	/** 0 in caves, 1 under the open sky; follows slowly. */
+	private float open = 1;
+	private long openedAt;
+	private Vec3 pastCamera = Vec3.ZERO;
+	private final Matrix4f pastTurn = new Matrix4f();
+	private final Matrix4f turn = new Matrix4f();
+	private final Vector4f pastMode = new Vector4f();
+	private float mode;
+	private float halfAngle;
 
 	/** The world as the sun sees it, for one frame. */
 	record SunView(Face face, Matrix4f view, Matrix4f projection, Matrix4f culling) {
@@ -159,11 +186,12 @@ public final class Look {
 
 	/** Reads the sky; gives back the view to draw the sun map with, or null when the last one still serves. */
 	@Nullable SunView begin(LevelRenderState state) {
+		camera = state.cameraRenderState.pos;
 		readSky(state);
+		readAir(state);
 		readClouds(state);
 		lighting = light.w > 0;
 		if (!lighting) return null;
-		Vec3 camera = state.cameraRenderState.pos;
 		Object world = Minecraft.getInstance().level;
 		boolean keep = sunMap != null && drewLast && world == level && System.nanoTime() - drawnAt < OLD_NANOS
 			&& camera.distanceToSqr(drawnFrom) < FAR_MOVE * FAR_MOVE;
@@ -226,6 +254,38 @@ public final class Look {
 		}
 	}
 
+	/** Mist, a low sun's colour and the time waves go by. */
+	private void readAir(LevelRenderState state) {
+		var sky = state.skyRenderState;
+		long now = System.nanoTime();
+		place.set((float) (camera.x - Math.floor(camera.x / 1024) * 1024), (float) camera.y,
+			(float) (camera.z - Math.floor(camera.z / 1024) * 1024), (now / 1_000_000L % 4_096_000L) / 1000F);
+		dusk.set(1.0F, 0.56F, 0.30F, 0);
+		fog.set(0, 0, 0, 0);
+		var level = Minecraft.getInstance().level;
+		if (!leaning || level == null) return;
+		float height = (float) Math.cos(sky.sunAngle);
+		float dry = sky.rainBrightness;
+		dusk.w = smooth(-0.24F, -0.02F, height) * (1 - smooth(0.08F, 0.40F, height)) * dry;
+		float target = smooth(0, 9, level.getBrightness(LightLayer.SKY, BlockPos.containing(camera)));
+		float passed = Math.min((now - openedAt) / 1e9F, 1);
+		openedAt = now;
+		open += (target - open) * (1 - (float) Math.exp(-passed * 1.5F));
+		var above = sky.skyColor;
+		float most = Math.max(above.x(), Math.max(above.y(), above.z()));
+		float day = smooth(-0.1F, 0.3F, height);
+		float warm = dusk.w * 0.45F;
+		fog.set(mix(mix(above.x(), most, 0.58F) * 0.92F + 0.016F, dusk.x * 0.8F, warm),
+			mix(mix(above.y(), most, 0.58F) * 0.92F + 0.022F, dusk.y * 0.8F, warm),
+			mix(mix(above.z(), most, 0.58F) * 0.92F + 0.040F, dusk.z * 0.8F, warm),
+			(0.0030F - 0.0014F * day + 0.0022F * dusk.w) * (2.4F - 1.4F * dry) * open);
+		if (state.cameraRenderState.fogType != FogType.NONE && state.cameraRenderState.fogType != FogType.ATMOSPHERIC) fog.w = 0;
+	}
+
+	private static float mix(float a, float b, float t) {
+		return a + (b - a) * t;
+	}
+
 	private static float smooth(float from, float to, float value) {
 		float t = Math.clamp((value - from) / (to - from), 0, 1);
 		return t * t * (3 - 2 * t);
@@ -234,7 +294,8 @@ public final class Look {
 	private void readClouds(LevelRenderState state) {
 		if (clouds == null) loadClouds();
 		int argb = state.cloudColor;
-		cloudColor.set((argb >> 16 & 255) / 255F, (argb >> 8 & 255) / 255F, (argb & 255) / 255F, cloudCells * CELL);
+		float dry = (0.72F + 0.28F * state.skyRenderState.rainBrightness) / 255F;
+		cloudColor.set((argb >> 16 & 255) * dry, (argb >> 8 & 255) * dry, (argb & 255) * dry, cloudCells * CELL);
 		cloudPlace.set(0, 0, 0, 0);
 		if ((argb >>> 24) == 0 || cloudCells == 0) return;
 		// Where CloudRenderer has them.
@@ -302,6 +363,12 @@ public final class Look {
 		Buffers own = buffers(window, to);
 		RenderTarget map = sunMap != null ? sunMap : view;
 		Matrix4f back = new Matrix4f(surroundings).invert();
+		if (!window) {
+			turn.set(surroundings);
+			mode = block.mode;
+			halfAngle = block.halfAngle;
+		}
+		Buffers main = buffers[0] != null ? buffers[0] : own;
 		GpuTextureView depth = view.getDepthTextureView();
 		Vector4f size = new Vector4f(block.size);
 		if (first && cloudPlace.w > 0) {
@@ -310,7 +377,7 @@ public final class Look {
 				"S360Look", null, new Bind("CloudSampler", clouds.getColorTextureView(), Filter.AROUND));
 			StageTimes.mark("clouds");
 		}
-		if (light.w > 0) {
+		if (leaning) {
 			block.size(own.rays.width, own.rays.height);
 			int[] small = area == null ? null : new int[] {area[0] / 4, area[1] / 4,
 				Math.min(area[2] / 4 + 2, own.rays.width - area[0] / 4), Math.min(area[3] / 4 + 2, own.rays.height - area[1] / 4)};
@@ -324,7 +391,9 @@ public final class Look {
 			new Bind("SunSampler", map.getDepthTextureView(), Filter.POINT),
 			new Bind("CloudSampler", clouds.getColorTextureView(), Filter.AROUND),
 			new Bind("CloudsSampler", own.clouds.getColorTextureView(), Filter.SMOOTH),
-			new Bind("RaysSampler", own.rays.getColorTextureView(), Filter.POINT));
+			new Bind("RaysSampler", own.rays.getColorTextureView(), Filter.POINT),
+			new Bind("PastSampler", (main.past != null ? main.past : main.clouds).getColorTextureView(), Filter.SMOOTH),
+			new Bind("PastRaysSampler", (main.pastRays != null ? main.pastRays : main.rays).getColorTextureView(), Filter.POINT));
 	}
 
 	/** Bloom over a picture all views are in. */
@@ -335,13 +404,21 @@ public final class Look {
 		RenderTarget from = picture;
 		for (int i = 0; i < own.glow.size(); i++) {
 			RenderTarget to = own.glow.get(i);
-			glow(GLOW, FLOATS, i == 0 ? 1 : 2, 1, from, to, true, fisheye, joined);
+			glow(GLOW, FLOATS, i == 0 ? 1 : 2, GLOW_SHARE[i], from, to, true, fisheye, joined);
 			from = to;
 		}
 		for (int i = own.glow.size() - 1; i > 0; i--) {
 			glow(GLOW_ADD, FLOATS, 3, i == 1 ? 0.92F * GLOW_STRENGTH : 0.92F, own.glow.get(i), own.glow.get(i - 1), i == 1, fisheye, joined);
 		}
 		glow(GLOW_OVER, RenderPassLayouts.COLOR_ONLY, 4, 1, own.glow.getFirst(), picture, false, fisheye, joined);
+		if (window || own.past == null || !leaning) return;
+		glow(GLOW, RenderPassLayouts.COLOR_ONLY, 5, 1, picture, own.past, true, fisheye, joined);
+		RenderTarget rays = own.rays;
+		own.rays = own.pastRays;
+		own.pastRays = rays;
+		pastTurn.set(turn);
+		pastCamera = camera;
+		pastMode.set(mode, halfAngle, 1, 0);
 	}
 
 	private void glow(RenderPipeline pipeline, RenderPassLayout layout, int step, float strength, RenderTarget from,
@@ -360,7 +437,8 @@ public final class Look {
 		Buffers own = buffers[i];
 		if (own == null || own.width != picture.width || own.height != picture.height) {
 			if (own != null) own.close();
-			own = buffers[i] = new Buffers(picture.width, picture.height);
+			own = buffers[i] = new Buffers(picture.width, picture.height, window);
+			if (!window) pastMode.set(0);
 		}
 		return own;
 	}
@@ -368,7 +446,7 @@ public final class Look {
 	private GpuBufferSlice uniforms(Projector.Block block, Matrix4f back, Matrix4f projection) {
 		boolean zeroToOne = RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			Std140Builder b = Std140Builder.onStack(stack, 20 * 16);
+			Std140Builder b = Std140Builder.onStack(stack, 27 * 16);
 			block.put(b);
 			b.putVec4(back.m00(), back.m10(), back.m20(), 0).putVec4(back.m01(), back.m11(), back.m21(), 0)
 				.putVec4(back.m02(), back.m12(), back.m22(), 0)
@@ -376,7 +454,11 @@ public final class Look {
 				.putVec4(toMap.m00(), toMap.m10(), toMap.m20(), toMap.m30())
 				.putVec4(toMap.m01(), toMap.m11(), toMap.m21(), toMap.m31())
 				.putVec4(toMap.m02(), toMap.m12(), toMap.m22(), toMap.m32())
-				.putVec4(light).putVec4(lightColor).putVec4(shadeColor).putVec4(cloudPlace).putVec4(cloudColor);
+				.putVec4(light).putVec4(lightColor).putVec4(shadeColor).putVec4(cloudPlace).putVec4(cloudColor)
+				.putVec4(dusk).putVec4(fog).putVec4(place)
+				.putVec4(pastTurn.m00(), pastTurn.m10(), pastTurn.m20(), (float) (camera.x - pastCamera.x))
+				.putVec4(pastTurn.m01(), pastTurn.m11(), pastTurn.m21(), (float) (camera.y - pastCamera.y))
+				.putVec4(pastTurn.m02(), pastTurn.m12(), pastTurn.m22(), (float) (camera.z - pastCamera.z)).putVec4(pastMode);
 			return upload(b);
 		}
 	}

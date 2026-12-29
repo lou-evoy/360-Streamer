@@ -13,7 +13,7 @@ layout(location = 0) in vec2 texCoord;
 
 layout(location = 0) out vec4 fragColor;
 
-const int STEPS = 24;
+const int STEPS = 16;
 
 void main() {
     vec2 p = texCoord * 2.0 - 1.0;
@@ -32,7 +32,7 @@ void main() {
     ivec2 tile = ivec2(gl_FragCoord.xy) % 3;
     float offset = (float((tile.x * 4 + tile.y * 3) % 9) + 0.5) / 9.0;
     float lit = 0.0;
-    for (int i = 0; i < STEPS; i++) {
+    for (int i = 0; i < STEPS && LightColor.w > 0.0; i++) {
         vec3 place = sunPlace(ray * reach * (float(i) + offset) / float(STEPS));
         lit += step(textureLod(SunSampler, place.xy, 0.0).r, place.z);
     }

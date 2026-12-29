@@ -66,6 +66,8 @@ public final class IrisTest implements FabricClientGameTest {
 			measure(context, "look", config -> config.look = true);
 			picture(context, which + "-fisheye");
 			context.takeScreenshot(which + "-window");
+			String where = "";
+			float began = context.computeOnClient(minecraft -> minecraft.player.getYRot());
 			for (String time : System.getProperty("s360.more", "").split(",")) {
 				if (time.isEmpty()) continue;
 				if (time.equals("off")) {
@@ -74,8 +76,38 @@ public final class IrisTest implements FabricClientGameTest {
 					picture(context, which + "-off");
 					continue;
 				}
-				if (time.equals("lamps")) {
-					String[] blocks = {"^-3 ^ ^5 glowstone", "^-1 ^ ^6 sea_lantern", "^1 ^ ^6 lava", "^3 ^ ^5 torch", "^-2 ^1 ^7 shroomlight",
+				// Where to look for the pictures that follow, such as yaw100 (from where it began), pitch-20, up30, rain.
+				if (time.matches("(yaw|pitch|up)-?\\d+")) {
+					int value = Integer.parseInt(time.replaceAll("[a-z]", ""));
+					where = "-" + time;
+					context.runOnClient(minecraft -> {
+						var player = minecraft.player;
+						if (time.startsWith("yaw")) player.setYRot(began + value);
+						else if (time.startsWith("pitch")) player.setXRot(value);
+						else {
+							var server = minecraft.getSingleplayerServer();
+							server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack()
+								.withSuppressedOutput(), "gamemode spectator @a"));
+							server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack()
+								.withSuppressedOutput(), "execute as @a at @s run tp @s ~ ~" + value + " ~"));
+						}
+					});
+					context.waitTicks(30);
+					continue;
+				}
+				if (time.equals("moving")) { // One step after the picture before, so that what is kept from it would show.
+					context.runOnClient(minecraft -> {
+						var player = minecraft.player;
+						player.setPos(player.getX() + 0.7, player.getY(), player.getZ() + 0.4);
+						player.setYRot(player.getYRot() + 8);
+						player.setOldPosAndRot();
+					});
+					context.waitTicks(1);
+					context.takeScreenshot(which + "-window-moving");
+					continue;
+				}
+				if (time.equals("lamps") || time.equals("frogs")) {
+					String[] blocks = time.equals("frogs") ? new String[] {"^2 ^ ^4 pearlescent_froglight", "^-1 ^ ^4 glowstone"} : new String[] {"^-3 ^ ^5 glowstone", "^-1 ^ ^6 sea_lantern", "^1 ^ ^6 lava", "^3 ^ ^5 torch", "^-2 ^1 ^7 shroomlight",
 						"^2 ^1 ^7 redstone_lamp[lit=true]", "^4 ^ ^6 soul_lantern", "^-5 ^ ^6 lantern"};
 					context.runOnClient(minecraft -> {
 						var server = minecraft.getSingleplayerServer();
@@ -91,11 +123,11 @@ public final class IrisTest implements FabricClientGameTest {
 					var server = minecraft.getSingleplayerServer();
 					server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack()
 						.withSuppressedOutput(), time.equals("nether") ? "execute in minecraft:the_nether run tp @a 0 80 0"
-						: "time set " + time));
+						: time.equals("rain") ? "weather rain" : "time set " + time));
 				});
-				context.waitTicks(time.equals("nether") ? 120 : 30);
-				picture(context, which + "-at" + time);
-				context.takeScreenshot(which + "-window-at" + time);
+				context.waitTicks(time.equals("nether") || time.equals("rain") ? 160 : 30);
+				picture(context, which + "-at" + time + where);
+				context.takeScreenshot(which + "-window-at" + time + where);
 			}
 			measure(context, "look, equirect", config -> config.format = StreamConfig.Format.EQUIRECT);
 			picture(context, which + "-equirect");
