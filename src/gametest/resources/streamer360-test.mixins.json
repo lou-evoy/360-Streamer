@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "com.streamer360.test.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["FrameMixin", "GpuDeviceMixin", "MinecraftFrameMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

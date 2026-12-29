@@ -31,7 +31,7 @@ loom.runs.configureEach {
 	if (project.hasProperty('more')) property 's360.more', project.property('more')
 	['everyShadow', 'sharpenBelow'].each { if (project.hasProperty(it)) property 's360.' + it, project.property(it) }
 	if (project.hasProperty('plain')) property 's360.plain', 'true'
-	property 's360.timing', (project.findProperty('case') ?: '') ==~ /speed|iris.*/ ? 'true' : 'false'
+	property 's360.timing', (project.findProperty('case') ?: '') ==~ /speed|iris.*|look-speed|look-all/ ? 'true' : 'false'
 	property 's360.case', project.findProperty('case') ?: 'all'
 	property 's360.receiver', file('native/build/Release/s360_test.exe').path
 	property 's360.shots', file('build/shots').path
