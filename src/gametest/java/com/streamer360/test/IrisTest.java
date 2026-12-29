@@ -47,6 +47,49 @@ public final class IrisTest implements FabricClientGameTest {
 		context.waitTicks(20 * 10);
 
 		if (which.startsWith("iris-sheep")) sheep(context);
+		Thread.ofPlatform().daemon().start(() -> {
+			try {
+				Thread.sleep(8 * 60_000);
+			} catch (InterruptedException e) {
+				return;
+			}
+			System.out.println("S360 stuck for 8 minutes, giving up");
+			Runtime.getRuntime().halt(3);
+		});
+		if (which.startsWith("iris-look")) {
+			context.runOnClient(minecraft -> {
+				if (minecraft.options.renderDistance().get() != 16) minecraft.options.renderDistance().set(16);
+			});
+			context.waitTicks(60);
+			measure(context, "plain", config -> config.ndi = true);
+			picture(context, which + "-none");
+			measure(context, "look", config -> config.look = true);
+			picture(context, which + "-fisheye");
+			context.takeScreenshot(which + "-window");
+			for (String time : System.getProperty("s360.more", "").split(",")) {
+				if (time.isEmpty()) continue;
+				if (time.equals("off")) {
+					context.runOnClient(minecraft -> Streamer360.config().look = false);
+					context.waitTicks(10);
+					picture(context, which + "-off");
+					continue;
+				}
+				// On the server's own thread: a teleport waits for chunks, which only that thread can load.
+				context.runOnClient(minecraft -> {
+					var server = minecraft.getSingleplayerServer();
+					server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack()
+						.withSuppressedOutput(), time.equals("nether") ? "execute in minecraft:the_nether run tp @a 0 80 0"
+						: "time set " + time));
+				});
+				context.waitTicks(time.equals("nether") ? 120 : 30);
+				picture(context, which + "-at" + time);
+				context.takeScreenshot(which + "-window-at" + time);
+			}
+			measure(context, "look, equirect", config -> config.format = StreamConfig.Format.EQUIRECT);
+			picture(context, which + "-equirect");
+			leave(context);
+			return;
+		}
 		if (which.startsWith("iris-quick")) {
 			context.runOnClient(minecraft -> minecraft.options.renderDistance().set(16));
 			context.waitTicks(100);

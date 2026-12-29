@@ -34,6 +34,8 @@ public final class StreamConfig {
 	/** Resolution rays are traced at against the output's, in percent. */
 	public int rayScale = 50;
 	public boolean blockOutline = false;
+	/** Sun shadows, solid clouds, godrays and bloom over Minecraft's own look. */
+	public boolean look = false;
 	public WindowView windowView = WindowView.GAME;
 
 	public boolean spout = false;

@@ -51,6 +51,8 @@ public final class Capture {
 
 	private final OutputService outputs = new OutputService();
 	private final Projector projector = new Projector();
+	private final Look look = new Look();
+	private boolean lookedLast;
 	private final Map<Long, RenderTarget> faceTargets = new HashMap<>();
 	private @Nullable RenderTarget picture;
 	private @Nullable RenderTarget traced;
@@ -239,7 +241,15 @@ public final class Capture {
 		boolean gameView = config.windowView == StreamConfig.WindowView.GAME;
 		// A shader pack's buffers follow the size drawn at. Switching to the window's size and back every frame would
 		// make them anew twice a frame, so the player's view is then put together from the faces.
-		boolean viewFromFaces = shaders && gameView;
+		// The mod's own look is made while putting pictures together from the views, so the player sees it the same way.
+		boolean looking = config.look && !shaders;
+		boolean viewFromFaces = (shaders || looking) && gameView;
+		if (looking != lookedLast) {
+			lookedLast = looking;
+			if (!looking) look.release();
+			// Sodium keeps what it draws of each region until the choice of terrain is made again.
+			Minecraft.getInstance().levelRenderer.sectionOcclusionGraph().invalidate();
+		}
 		List<Face> faces = Face.plan(config, max, shaders, viewFromFaces);
 		if (traced != null) {
 			traced.destroyBuffers();
@@ -262,11 +272,35 @@ public final class Capture {
 		// The game's texture filter takes several samples of its own; averaging several pixels does the same already.
 		boolean filterTextures = state.optionsRenderState.textureFiltering == TextureFilteringMethod.RGSS && config.renderScale < 150;
 		StageTimes.begin();
+		boolean drawn = false;
 		try {
+			if (looking) {
+				Look.SunView sun = look.begin(state.levelRenderState);
+				scene.hideClouds();
+				if (sun != null) {
+					scene.beforeRender(true);
+					scene.hidePlayerEffects();
+					scene.hideSky(true);
+					camera.viewRotationMatrix.set(sun.view());
+					camera.projectionMatrix.set(sun.projection());
+					camera.viewRotationMatrix.getUnnormalizedRotation(camera.orientation).conjugate();
+					face = sun.face();
+					firstRender = true;
+					lastRender = false;
+					faceFrustum = new Frustum(sun.view(), sun.culling());
+					faceFrustum.prepare(camera.pos.x, camera.pos.y, camera.pos.z);
+					target(renderer, look.sunMap());
+					globals(renderer, state, look.sunMap(), false);
+					game.run();
+					scene.hideSky(false);
+					drawn = true;
+					StageTimes.mark("sun");
+				}
+			}
 			for (int i = 0; i < faces.size(); i++) {
 				Face current = faces.get(i);
 				RenderTarget target = faceTargets.get(key(current.width(), current.height()));
-				scene.beforeRender(i == 0);
+				scene.beforeRender(i == 0 && !drawn);
 				scene.hidePlayerEffects();
 				camera.viewRotationMatrix.set(current.view().mul(surroundings));
 				camera.projectionMatrix.set(current.projection(playerProjection));
@@ -281,12 +315,26 @@ public final class Capture {
 				game.run();
 				target(renderer, window);
 				StageTimes.mark(current.index() == Face.TOP ? "top" : "sides");
-				projector.project(current, target.getColorTextureView(), picture, config, i == 0);
-				if (viewFromFaces) {
+				if (looking) {
+					look.project(projector.block(current, picture, config), target, picture, false, surroundings,
+						camera.projectionMatrix, i == 0, projector.area(current, config, picture.width, picture.height));
+					if (viewFromFaces) {
+						look.project(projector.viewBlock(current, window, playerView, playerProjection, surroundings), target,
+							window, true, surroundings, camera.projectionMatrix, i == 0, null);
+					}
+				} else {
+					projector.project(current, target.getColorTextureView(), picture, config, i == 0);
+				}
+				if (viewFromFaces && !looking) {
 					projector.projectView(current, target.getColorTextureView(), window, playerView, playerProjection,
 						surroundings, i == 0);
 				}
 				StageTimes.mark("project");
+			}
+			if (looking) {
+				look.finish(picture, false, config);
+				if (viewFromFaces) look.finish(window, true, config);
+				StageTimes.mark("glow");
 			}
 		} finally {
 			face = null;
@@ -375,6 +423,8 @@ public final class Capture {
 
 	private void release() {
 		freeFaces();
+		look.release();
+		lookedLast = false;
 		if (picture != null) picture.destroyBuffers();
 		if (traced != null) traced.destroyBuffers();
 		picture = traced = null;

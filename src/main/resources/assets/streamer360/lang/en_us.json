@@ -33,6 +33,8 @@
   "streamer360.yaw.tooltip": "Turns the picture to the right.",
   "streamer360.scale": "Render scale",
   "streamer360.scale.tooltip": "For Minecraft's own look and Iris shaders. 100% matches the streamed picture. Below that it is much faster with shaders, and the picture is sharpened: try 75%. 200% renders four times the pixels for smoother edges.",
+  "streamer360.look": "Shadows and clouds",
+  "streamer360.look.tooltip": "Minecraft's own look with sun shadows, blocky volumetric clouds, godrays and bloom, made for 360° and much lighter than a shader pack. Not used while an Iris shader pack is on.",
   "streamer360.tracer": "Ray tracer",
   "streamer360.tracer.full": "Full (PT)",
   "streamer360.tracer.fast": "Fast (Flux)",

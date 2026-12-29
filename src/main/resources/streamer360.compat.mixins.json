@@ -13,6 +13,7 @@
     "IrisShadowMixin",
     "IrisStagesMixin",
     "SodiumChunkRendererMixin",
+    "SodiumFacingMixin",
     "SodiumUniformsMixin"
   ],
   "injectors": { "defaultRequire": 0 }

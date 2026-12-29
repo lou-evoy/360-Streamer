@@ -113,6 +113,8 @@ public final class StreamScreen extends Screen {
 		if (!RadianteCompat.inUse()) {
 			slider(right, y, "scale", 50, 200, 5, config.renderScale, value -> value + "%", value -> config.renderScale = value);
 			y += ROW;
+			toggle(right, y, columnWidth, "look", config.look, on -> config.look = on);
+			y += ROW;
 		} else {
 			if (RadianteCompat.fluxAvailable()) {
 				add(CycleButton.<Boolean>builder(fast -> tr(fast ? "tracer.fast" : "tracer.full"), RadianteCompat.usesFlux())

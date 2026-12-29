@@ -16,6 +16,8 @@ public record Face(int index, Vector3fc right, Vector3fc up, Vector3fc forward, 
 		float rightEdge, float bottom, float top) {
 	public static final int TOP = 4;
 	public static final int BOTTOM = 5;
+	/** Not one of the picture's: the world seen from the sun. */
+	public static final int SUN = 6;
 	private static final float BORDER_PIXELS = 4;
 
 	private static final Vector3fc[][] BASES = {

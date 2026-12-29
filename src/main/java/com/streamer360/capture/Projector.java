@@ -53,6 +53,10 @@ final class Projector {
 
 	/** Puts the part of the picture that this view sees into it. */
 	void project(Face face, GpuTextureView view, RenderTarget picture, StreamConfig config, boolean first) {
+		draw(FACE, "360 face", view, picture, block(face, picture, config), first, area(face, config, picture.width, picture.height));
+	}
+
+	Block block(Face face, RenderTarget picture, StreamConfig config) {
 		Block block = new Block();
 		block.mode = mode(config);
 		block.halfAngle = halfAngle(config);
@@ -60,19 +64,23 @@ final class Projector {
 		block.samples = config.renderScale > 100 ? 2 : config.renderScale < SHARPEN_BELOW ? 0 : 1;
 		block.face(face);
 		block.size(picture.width, picture.height);
-		draw(FACE, "360 face", view, picture, block, first, area(face, config, picture.width, picture.height));
+		return block;
 	}
 
 	/** The same for the player's own view in the window. */
 	void projectView(Face face, GpuTextureView view, RenderTarget window, Matrix4f playerView, Matrix4f playerProjection,
 			Matrix4f surroundings, boolean first) {
+		draw(FACE, "360 window from face", view, window, viewBlock(face, window, playerView, playerProjection, surroundings), first);
+	}
+
+	Block viewBlock(Face face, RenderTarget window, Matrix4f playerView, Matrix4f playerProjection, Matrix4f surroundings) {
 		Block block = new Block();
 		block.mode = WINDOW;
 		block.samples = 1;
 		block.face(face);
 		block.size(window.width, window.height);
 		block.window(playerView, playerProjection, surroundings);
-		draw(FACE, "360 window from face", view, window, block, first);
+		return block;
 	}
 
 	/** The first rows of a traced picture are one already: they are scaled, trimmed to the circle and turned the way video is stored. */
@@ -120,7 +128,7 @@ final class Projector {
 	private final Map<AreaKey, int[]> areas = new HashMap<>();
 
 	/** The rectangle of the picture that this view's part lies in, x, y, width and height, so the rest is not gone through. */
-	private int[] area(Face face, StreamConfig config, int width, int height) {
+	int[] area(Face face, StreamConfig config, int width, int height) {
 		if (areas.size() > 64) areas.clear();
 		return areas.computeIfAbsent(new AreaKey(face.index(), mode(config), halfAngle(config), width, height), key -> {
 			final int steps = 64;
@@ -182,7 +190,7 @@ final class Projector {
 		}
 	}
 
-	private static final class Block {
+	static final class Block {
 		int mode;
 		int face;
 		int samples;
@@ -223,11 +231,14 @@ final class Projector {
 			first.w = forward.z;
 		}
 
+		Std140Builder put(Std140Builder builder) {
+			return builder.putVec4(mode, halfAngle, face, samples).putVec4(size).putVec4(bounds).putVec4(first).putVec4(second)
+				.putVec4(third).putVec4(windowRight).putVec4(windowUp);
+		}
+
 		GpuBufferSlice upload(CommandEncoder encoder) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
-				Std140Builder builder = Std140Builder.onStack(stack, BLOCK_SIZE)
-					.putVec4(mode, halfAngle, face, samples).putVec4(size).putVec4(bounds).putVec4(first).putVec4(second)
-					.putVec4(third).putVec4(windowRight).putVec4(windowUp);
+				Std140Builder builder = put(Std140Builder.onStack(stack, BLOCK_SIZE));
 				int alignment = RenderSystem.getDevice().getDeviceInfo().limits().minUniformOffsetAlignment();
 				return encoder.transientMemory().uploadGpu(builder.get(), alignment, GpuBuffer.USAGE_UNIFORM);
 			}

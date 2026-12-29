@@ -6,6 +6,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.streamer360.Streamer360;
 import com.streamer360.capture.Capture;
+import com.streamer360.capture.Face;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.fog.FogRenderer;
 import net.minecraft.client.renderer.state.OptionsRenderState;
@@ -37,6 +38,6 @@ public abstract class GameRendererMixin {
 
 	@ModifyReturnValue(method = "shouldRenderBlockOutline", at = @At("RETURN"))
 	private boolean s360$blockOutline(boolean shown) {
-		return shown && (Capture.face() == null || Streamer360.config().blockOutline);
+		return shown && (Capture.face() == null || Streamer360.config().blockOutline && Capture.face().index() != Face.SUN);
 	}
 }

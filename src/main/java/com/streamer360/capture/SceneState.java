@@ -8,6 +8,7 @@ import net.minecraft.client.renderer.state.level.BlockBreakingRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.state.level.PlayerRenderState;
+import net.minecraft.world.level.dimension.DimensionType;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
@@ -40,6 +41,8 @@ final class SceneState {
 	private final PlayerRenderState.WaterOverlay waterOverlay;
 	private final PlayerRenderState.ItemActivationRenderState activation;
 	private final boolean hudHidden;
+	private final int cloudColor;
+	private final DimensionType.Skybox skybox;
 
 	SceneState(GameRenderState state) {
 		this.state = state;
@@ -64,6 +67,8 @@ final class SceneState {
 		waterOverlay = player.waterOverlay;
 		activation = player.itemActivation;
 		hudHidden = state.guiRenderState.isHudHidden;
+		cloudColor = level.cloudColor;
+		skybox = level.skyRenderState.skybox;
 	}
 
 	Matrix4f gameView() {
@@ -105,7 +110,18 @@ final class SceneState {
 		player.itemActivation = null;
 	}
 
+	/** For a look that draws its own. */
+	void hideClouds() {
+		level.cloudColor = 0;
+	}
+
+	void hideSky(boolean hidden) {
+		level.skyRenderState.skybox = hidden ? DimensionType.Skybox.NONE : skybox;
+	}
+
 	void restore() {
+		level.cloudColor = cloudColor;
+		level.skyRenderState.skybox = skybox;
 		camera.viewRotationMatrix.set(view);
 		camera.projectionMatrix.set(projection);
 		camera.orientation.set(orientation);

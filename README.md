@@ -13,12 +13,15 @@ For Minecraft 26.4.1 with Fabric, on Windows.
 ![Equirectangular, Minecraft's own look](docs/equirect.jpg)
 *Minecraft's own look.*
 
+![Equirectangular, Minecraft's look with shadows and clouds](docs/equirect-look.jpg)
+*The same with* Shadows and clouds *switched on.*
+
 ## Install
 
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for Minecraft 26.4.1.
 2. Put these into the `mods` folder of that installation:
    - [Fabric API](https://modrinth.com/mod/fabric-api) for 26.4.1
-   - `360-streamer-2.3.0+26.4.1.jar`, built as described [below](#building)
+   - `360-streamer-2.4.0+26.4.1.jar`, built as described [below](#building)
 3. For NDI, install the free [NDI Tools](https://ndi.video/tools/), which bring the NDI runtime. Spout needs nothing.
 4. Start the game, open a world and press **F8**.
 
@@ -29,6 +32,7 @@ Mods for older Minecraft versions, version 1 of this mod included, must not be i
 | Look | Also install | How the picture is made |
 | --- | --- | --- |
 | Minecraft's own | nothing | Five or six views, joined without visible seams |
+| Minecraft's own with **Shadows and clouds** | nothing; [Sodium](https://modrinth.com/mod/sodium) makes it faster | As above, with sun shadows, blocky volumetric clouds, godrays and bloom made once for the finished picture |
 | Ray traced | [Radiante](https://github.com/Gabrieli2806/Radiante-26.3-Fabric) | **One** render: every pixel's ray goes straight to its place in the 360° picture, so light is the same all around |
 | Shader packs | [Sodium](https://modrinth.com/mod/sodium) and [Iris](https://modrinth.com/mod/iris) | Five or six views, with shadows drawn once for all of them, every second frame |
 
@@ -62,6 +66,7 @@ In TouchDesigner, use a *Syphon Spout In* TOP or an *NDI In* TOP and pick `Minec
 | --- | --- |
 | Size | The size of the streamed picture. What is rendered is chosen to match it |
 | Render scale | 100% (the default) matches the streamed picture. 200% renders four times the pixels and averages them for smoother edges: **4096 at 200% gives what 8192 scaled down would**, with a quarter of the data to send. Below 100% the picture is sharpened as it is scaled up; 75% is hard to tell from 100% and much faster with shaders. It is the setting that changes the speed the most |
+| Shadows and clouds | Sun and moon shadows, blocky volumetric clouds, godrays and bloom over Minecraft's own look. Much lighter than a shader pack, and left out while an Iris shader pack is on, so switch the pack off in Iris to see it |
 | Ray tracer | With Radiante: *Full* is its path tracer, *Fast* its lighter tracer Flux, which looks close to it and is about twice as fast |
 | Ray scale | What render scale is for Radiante, where 50% is the default. Higher is sharper and much slower |
 | Field of view | How much the dome shows; 180° ends at the horizon |
@@ -84,6 +89,13 @@ chunks of render distance, with the game's own frame limit out of the way:
 | 200% | about 125 |
 
 The game's limit (Video Settings, Max Framerate) also limits the stream. If it is too slow, lower the render scale first.
+
+*Shadows and clouds* with Sodium, on the same laptop at 100% render scale and 16 chunks:
+
+| Picture | Off | On |
+| --- | --- | --- |
+| Fisheye 4096, 210° | about 230 | about 145 |
+| Equirectangular 4096 × 2048 | not measured | about 190 |
 
 With Sodium, Iris and the BSL v10 shader pack, on the same laptop at 100% render scale and 12 chunks of render distance:
 
