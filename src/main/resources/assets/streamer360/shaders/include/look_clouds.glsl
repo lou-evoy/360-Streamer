@@ -7,6 +7,7 @@ float cloudDistance(sampler2D pattern, vec3 p) {
     const float ROUND = 7.5;
     const float HALF = CLOUD_HEIGHT * 0.5;
     float across = textureLod(pattern, (Clouds.xy + p.xz) / CloudColor.w, 0.0).r;
+    across -= 64.0 * clamp(Backdrop.w - 1.0, 0.0, 1.0); // In rain they grow together.
     vec2 q = vec2(across, abs(p.y - Clouds.z - HALF) - HALF) + ROUND;
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - ROUND;
 }

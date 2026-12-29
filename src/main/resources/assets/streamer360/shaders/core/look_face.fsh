@@ -5,6 +5,7 @@
 // project_face.fsh with sun shadows and clouds, worked out once for each pixel of the picture.
 
 #include <streamer360:look.glsl>
+#include <streamer360:look_sky.glsl>
 #include <streamer360:look_clouds.glsl>
 
 uniform sampler2D InSampler;
@@ -110,23 +111,18 @@ float cloudShade(vec3 p) {
 
 // The small picture of the rays, from its points at the same distance as this one.
 float rays(float far) {
-    vec2 at = texCoord * vec2(textureSize(RaysSampler, 0));
-    ivec2 middle = ivec2(at);
     ivec2 last = textureSize(RaysSampler, 0) - 1;
-    vec2 f = fract(at) - 0.5;
+    ivec2 corner = ivec2(floor(texCoord * vec2(last + 1) - 0.5));
     float sum = 0.0;
-    float weight = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            vec2 r = texelFetch(RaysSampler, clamp(middle + ivec2(x, y), ivec2(0), last), 0).rg;
-            if (r.g <= 0.0) { continue; }
-            float apart = abs(r.g - far) / (min(r.g, far) + 0.001);
-            float w = 1.0 / (0.01 + apart * apart * 8.0);
-            sum += r.r * w;
-            weight += w;
-        }
+    float weight = 1e-6;
+    for (int i = 0; i < 4; i++) {
+        vec2 r = texelFetch(RaysSampler, clamp(corner + ivec2(i & 1, i >> 1), ivec2(0), last), 0).rg;
+        float apart = abs(r.g - far) / (min(r.g, far) + 0.001);
+        float w = step(1e-6, r.g) / (0.01 + apart * apart * 8.0);
+        sum += r.r * w;
+        weight += w;
     }
-    return weight > 0.0 ? sum / weight : 0.0;
+    return sum / weight;
 }
 
 void main() {
@@ -206,39 +202,50 @@ void main() {
             shine = min(glint, 1.0) * 0.4;
         }
     } else {
-        disc = smoothstep(0.93, 0.965, dot(normalize(ray), Light.xyz)) * smoothstep(0.80, 0.97, min(color.r, min(color.g, color.b)));
-        shine = disc * mix(0.35, 1.0, Depth.w) * step(0.0, Light.y);
-        // A deeper blue overhead.
-        float high = smoothstep(-0.05, 0.75, normalize(ray).y) * (1.0 - disc);
-        color *= mix(vec3(1.0), vec3(0.62, 0.78, 0.86), high * day);
-        // A low sun colours its side of the sky.
-        float side = 0.5 + 0.5 * dot(normalize(look.xz + 1e-5), normalize(Light.xz + 1e-5)) * (Depth.w * 2.0 - 1.0);
-        color = mix(color, Dusk.rgb, Dusk.w * 0.60 * side * side * exp(-max(look.y, 0.0) * 3.5) * (1.0 - disc));
+        if (Backdrop.w > 0.5) {
+            // Sun, moon and stars lie on one even colour; the sky takes its place.
+            vec3 body = (color - Backdrop.rgb) / max(1.0 - Backdrop.rgb, 0.1) * smoothstep(-0.02, 0.05, look.y);
+            body *= unpainted(look);
+            color = skyColor(look);
+            if (Horizon.w > 0.0) { body += stars(look) * Horizon.w * smoothstep(0.02, 0.35, look.y); }
+            color += body * (1.0 - color);
+        }
+        disc = smoothstep(0.93, 0.965, dot(look, Light.xyz)) * smoothstep(0.80, 0.97, min(color.r, min(color.g, color.b)));
+        shine = disc * mix(0.35, 0.9, Depth.w) * step(0.0, Light.y);
     }
 
-    float hidden = mist(look, min(limit, 700.0)) * (1.0 - disc);
-    vec3 air = Fog.rgb + LightColor.rgb * Light.w * (0.05 + 0.20 * Depth.w) * pow(towards, 6.0);
-    color = mix(color, min(air, vec3(1.0)), hidden);
-    shine *= 1.0 - hidden;
+    if (raw > 0.0) {
+        float hidden = mist(look, min(limit, 700.0));
+        vec3 air = Fog.rgb;
+        if (Backdrop.w > 0.5) {
+            // Where the world ends, nothing is left of it but the sky.
+            hidden = max(hidden, smoothstep(Zenith.w * 0.78, Zenith.w * 0.97, length(look.xz) * limit));
+            if (hidden > 0.002) { air = skyColor(look); }
+        }
+        color = mix(color, air, hidden);
+        shine *= 1.0 - hidden;
+    }
 
-    // Richer colours, and what is too bright eases into white.
+    // Richer colours, bark and leaves in the shade kept from going black, and what is too bright eases into white.
     float grey = dot(color, vec3(0.3, 0.59, 0.11));
-    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day), 0.0);
+    float wet = clamp(Backdrop.w - 1.0, 0.0, 1.0);
+    if (raw > 0.0) { color *= 1.0 + (0.60 * day + 0.50 * wet) * exp(-grey * mix(11.0, 5.0, wet)); }
+    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day - 0.35 * wet * (1.0 - smoothstep(0.12, 0.40, grey))), 0.0);
     color = mix(color, color * color * (3.0 - 2.0 * min(color, 1.0)), 0.14 * day);
-    color = mix(color, 0.8 + 0.2 * (1.0 - exp((0.8 - color) * 5.0)), step(0.8, color));
+    if (raw > 0.0) { color = mix(color, 0.8 + 0.2 * (1.0 - exp((0.8 - color) * 5.0)), step(0.8, color)); }
 
-    if (Clouds.w > 0.0) {
+    vec2 slab = cloudSlab(look);
+    if (Clouds.w > 0.0 && limit > slab.x) {
         vec2 half1 = 0.5 / vec2(textureSize(CloudsSampler, 0));
         vec4 cloud = 0.25 * (textureLod(CloudsSampler, texCoord - half1, 0.0) + textureLod(CloudsSampler, texCoord + half1, 0.0)
             + textureLod(CloudsSampler, texCoord + vec2(half1.x, -half1.y), 0.0)
             + textureLod(CloudsSampler, texCoord + vec2(-half1.x, half1.y), 0.0));
-        vec2 slab = cloudSlab(look);
         cloud *= raw > 0.0 ? clamp((limit - slab.x) / 40.0, 0.0, 1.0) : 1.0;
         color = color * (1.0 - cloud.a) + cloud.rgb;
         shine *= 1.0 - cloud.a;
     }
-    if (Light.w > 0.0) {
-        vec3 beams = min(LightColor.rgb * 0.8 * rays(limit / 1000.0), 1.0);
+    if (Light.w > 0.0 && towards > 0.3) {
+        vec3 beams = min(LightColor.rgb * (raw > 0.0 ? 0.8 : 0.4) * rays(limit / 1000.0), 1.0);
         color = 1.0 - (1.0 - min(color, 1.0)) * (1.0 - beams);
     }
     // Rain and snow, nearer than all of that. A single point stands for dry weather.
@@ -247,5 +254,7 @@ void main() {
         color = color * (1.0 - wet.a) + wet.rgb;
         shine *= 1.0 - wet.a;
     }
-    fragColor = vec4(clamp(color, 0.0, 1.0) * cover, shine * cover);
+    // Rounded up or down by chance, so that smooth colours show no steps.
+    color = floor(clamp(color, 0.0, 1.0) * 255.0 + grain(gl_FragCoord.xy)) / 255.0;
+    fragColor = vec4(color * cover, shine * cover);
 }
