@@ -96,8 +96,8 @@ public final class IrisTest implements FabricClientGameTest {
 					continue;
 				}
 				if (time.equals("still")) { // Frame after frame from the same place: only what flickers changes.
-					for (int i = 0; i < 12; i++) {
-						context.waitTicks(1);
+					for (int i = 0; i < 24; i++) {
+						context.waitTicks(2);
 						picture(context, which + "-still" + where + "-" + (char) ('a' + i));
 					}
 					continue;

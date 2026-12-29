@@ -15,6 +15,7 @@ uniform sampler2D CloudsSampler;
 uniform sampler2D RaysSampler;
 uniform sampler2D PastSampler;
 uniform sampler2D PastRaysSampler;
+uniform sampler2D WeatherSampler;
 
 #include <streamer360:look_water.glsl>
 
@@ -239,6 +240,12 @@ void main() {
     if (Light.w > 0.0) {
         vec3 beams = min(LightColor.rgb * 0.8 * rays(limit / 1000.0), 1.0);
         color = 1.0 - (1.0 - min(color, 1.0)) * (1.0 - beams);
+    }
+    // Rain and snow, nearer than all of that. A single point stands for dry weather.
+    if (textureSize(WeatherSampler, 0).x > 1) {
+        vec4 wet = textureLod(WeatherSampler, placeOf(d), 0.0);
+        color = color * (1.0 - wet.a) + wet.rgb;
+        shine *= 1.0 - wet.a;
     }
     fragColor = vec4(clamp(color, 0.0, 1.0) * cover, shine * cover);
 }
