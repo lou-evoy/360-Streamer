@@ -73,7 +73,7 @@ public final class Look {
 	private static final RenderPassLayout FLOATS = RenderPassLayout.simple("360 Glow", GpuFormat.RG11B10_FLOAT);
 	private static final RenderPassLayout RAY = RenderPassLayout.simple("360 Rays", GpuFormat.RG16_FLOAT);
 	private static final RenderPipeline FACE = pipeline("look_face", "S360Look", ColorTargetState.DEFAULT, "InSampler",
-		"DepthSampler", "SunSampler", "CloudSampler", "CloudsSampler", "RaysSampler", "PastSampler", "PastRaysSampler");
+		"DepthSampler", "SunSampler", "CloudSampler", "CloudsSampler", "RaysSampler", "PastSampler", "PastRaysSampler", "WaveSampler");
 	private static final RenderPipeline CLOUDS_PASS = pipeline("look_clouds", "S360Look", ColorTargetState.DEFAULT, "CloudSampler");
 	private static final RenderPipeline RAYS = pipeline("look_rays", "S360Look", ColorTargetState.DEFAULT, "DepthSampler",
 		"SunSampler");
@@ -138,10 +138,12 @@ public final class Look {
 	private static final Vector3f towardsLight = new Vector3f(0, 1, 0);
 	private static boolean lighting;
 	private static boolean leaning;
+	private static boolean on;
 
 	private final @Nullable Buffers[] buffers = new Buffers[2];
 	private @Nullable RenderTarget sunMap;
 	private @Nullable RenderTarget clouds;
+	private @Nullable Waves waves;
 	private int cloudCells;
 	private float day;
 	private boolean drewLast;
@@ -184,8 +186,14 @@ public final class Look {
 		return leaning;
 	}
 
+	/** Whether what the terrain's shaders draw now goes through this look. */
+	public static boolean on() {
+		return on;
+	}
+
 	/** Reads the sky; gives back the view to draw the sun map with, or null when the last one still serves. */
 	@Nullable SunView begin(LevelRenderState state) {
+		on = true;
 		camera = state.cameraRenderState.pos;
 		readSky(state);
 		readAir(state);
@@ -386,6 +394,7 @@ public final class Look {
 			StageTimes.mark("rays");
 		}
 		block.size.set(size);
+		if (waves == null) waves = new Waves();
 		draw(FACE, RenderPassLayouts.COLOR_ONLY, "360 look", to, first, uniforms(block, back, projection), "S360Look", area,
 			new Bind("InSampler", view.getColorTextureView(), Filter.SMOOTH), new Bind("DepthSampler", depth, Filter.POINT),
 			new Bind("SunSampler", map.getDepthTextureView(), Filter.POINT),
@@ -393,7 +402,8 @@ public final class Look {
 			new Bind("CloudsSampler", own.clouds.getColorTextureView(), Filter.SMOOTH),
 			new Bind("RaysSampler", own.rays.getColorTextureView(), Filter.POINT),
 			new Bind("PastSampler", (main.past != null ? main.past : main.clouds).getColorTextureView(), Filter.SMOOTH),
-			new Bind("PastRaysSampler", (main.pastRays != null ? main.pastRays : main.rays).getColorTextureView(), Filter.POINT));
+			new Bind("PastRaysSampler", (main.pastRays != null ? main.pastRays : main.rays).getColorTextureView(), Filter.POINT),
+			new Bind("WaveSampler", waves.view, Filter.WAVES));
 	}
 
 	/** Bloom over a picture all views are in. */
@@ -411,6 +421,7 @@ public final class Look {
 			glow(GLOW_ADD, FLOATS, 3, i == 1 ? 0.92F * GLOW_STRENGTH : 0.92F, own.glow.get(i), own.glow.get(i - 1), i == 1, fisheye, joined);
 		}
 		glow(GLOW_OVER, RenderPassLayouts.COLOR_ONLY, 4, 1, own.glow.getFirst(), picture, false, fisheye, joined);
+		if (!leaning) pastMode.set(0); // Nothing of one world is mirrored in another.
 		if (window || own.past == null || !leaning) return;
 		glow(GLOW, RenderPassLayouts.COLOR_ONLY, 5, 1, picture, own.past, true, fisheye, joined);
 		RenderTarget rays = own.rays;
@@ -469,7 +480,7 @@ public final class Look {
 			GpuBuffer.USAGE_UNIFORM);
 	}
 
-	private enum Filter { POINT, SMOOTH, AROUND }
+	private enum Filter { POINT, SMOOTH, AROUND, WAVES }
 
 	private record Bind(String name, GpuTextureView view, Filter filter) {
 	}
@@ -483,7 +494,8 @@ public final class Look {
 			pass.setUniform(block, uniforms);
 			for (Bind bind : binds) {
 				SamplerCache samplers = RenderSystem.getSamplerCache();
-				pass.setUniform(bind.name, bind.view, bind.filter == Filter.AROUND ? samplers.getRepeat(FilterMode.LINEAR)
+				pass.setUniform(bind.name, bind.view, bind.filter.ordinal() >= Filter.AROUND.ordinal()
+						? samplers.getRepeat(FilterMode.LINEAR, bind.filter == Filter.WAVES)
 					: samplers.getClampToEdge(bind.filter == Filter.SMOOTH ? FilterMode.LINEAR : FilterMode.NEAREST));
 			}
 			if (area != null) pass.enableScissor(area[0], area[1], area[2], area[3]);
@@ -495,6 +507,9 @@ public final class Look {
 	void release() {
 		lighting = false;
 		leaning = false;
+		on = false;
+		if (waves != null) waves.close();
+		waves = null;
 		for (int i = 0; i < buffers.length; i++) {
 			if (buffers[i] != null) buffers[i].close();
 			buffers[i] = null;

@@ -5,6 +5,7 @@
   "client": [
     "CameraMixin",
     "FluidRendererMixin",
+    "FogRendererMixin",
     "FramerateLimitTrackerMixin",
     "FrontendGpuDeviceAccessor",
     "GameRendererAccessor",

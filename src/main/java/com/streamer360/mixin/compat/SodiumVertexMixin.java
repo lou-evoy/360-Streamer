@@ -12,6 +12,6 @@ import org.spongepowered.asm.mixin.injection.At;
 public abstract class SodiumVertexMixin {
 	@ModifyReturnValue(method = "encodeLight", at = @At("RETURN"))
 	private static int s360$mark(int packed, @Local(argsOnly = true) int light) {
-		return (light & TerrainMarks.SHINES) != 0 ? packed | 0xFF : packed;
+		return TerrainMarks.sodiumLight(packed, light);
 	}
 }
