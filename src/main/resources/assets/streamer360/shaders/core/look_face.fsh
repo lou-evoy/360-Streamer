@@ -251,7 +251,9 @@ void main() {
     // Rain and snow, nearer than all of that. A single point stands for dry weather.
     if (textureSize(WeatherSampler, 0).x > 1) {
         vec4 wet = textureLod(WeatherSampler, placeOf(d), 0.0);
-        color = color * (1.0 - wet.a) + wet.rgb;
+        // Drops take their colour from what is around them more than from their own blue.
+        float pale = dot(wet.rgb, vec3(0.3, 0.45, 0.25));
+        color = color * (1.0 - wet.a) + mix(vec3(pale) * vec3(1.45, 1.55, 1.70), wet.rgb, 0.2);
         shine *= 1.0 - wet.a;
     }
     // Rounded up or down by chance, so that smooth colours show no steps.
