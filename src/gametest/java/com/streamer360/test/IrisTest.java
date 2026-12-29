@@ -74,6 +74,18 @@ public final class IrisTest implements FabricClientGameTest {
 					picture(context, which + "-off");
 					continue;
 				}
+				if (time.equals("lamps")) {
+					String[] blocks = {"^-3 ^ ^5 glowstone", "^-1 ^ ^6 sea_lantern", "^1 ^ ^6 lava", "^3 ^ ^5 torch", "^-2 ^1 ^7 shroomlight",
+						"^2 ^1 ^7 redstone_lamp[lit=true]", "^4 ^ ^6 soul_lantern", "^-5 ^ ^6 lantern"};
+					context.runOnClient(minecraft -> {
+						var server = minecraft.getSingleplayerServer();
+						for (String block : blocks) server.execute(() -> server.getCommands().performPrefixedCommand(
+							server.createCommandSourceStack().withSuppressedOutput(),
+							"execute as @a at @s rotated ~ 0 run setblock " + block));
+					});
+					context.waitTicks(20);
+					continue;
+				}
 				// On the server's own thread: a teleport waits for chunks, which only that thread can load.
 				context.runOnClient(minecraft -> {
 					var server = minecraft.getSingleplayerServer();

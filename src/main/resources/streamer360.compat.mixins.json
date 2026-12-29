@@ -4,6 +4,7 @@
   "plugin": "com.streamer360.mixin.compat.Plugin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "IndigoMixin",
     "IrisFrameUniformsMixin",
     "IrisHandMixin",
     "IrisMixin",
@@ -12,9 +13,12 @@
     "IrisPreviousMatrixMixin",
     "IrisShadowMixin",
     "IrisStagesMixin",
+    "SodiumBlockMixin",
     "SodiumChunkRendererMixin",
     "SodiumFacingMixin",
-    "SodiumUniformsMixin"
+    "SodiumFluidMixin",
+    "SodiumUniformsMixin",
+    "SodiumVertexMixin"
   ],
   "injectors": { "defaultRequire": 0 }
 }

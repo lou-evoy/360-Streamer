@@ -5,18 +5,19 @@
 // project_face.fsh with sun shadows and clouds, worked out once for each pixel of the picture.
 
 #include <streamer360:look.glsl>
+#include <streamer360:look_clouds.glsl>
 
 uniform sampler2D InSampler;
 uniform sampler2D DepthSampler;
 uniform sampler2D SunSampler;
 uniform sampler2D CloudSampler;
+uniform sampler2D CloudsSampler;
+uniform sampler2D RaysSampler;
 
 layout(location = 0) in vec2 texCoord;
 
 layout(location = 0) out vec4 fragColor;
 
-const float CLOUD_CELL = 12.0;
-const float CLOUD_TOP = 12.0;
 
 vec3 seen(vec3 d) {
     return textureLod(InSampler, placeOf(d), 0.0).rgb;
@@ -93,80 +94,34 @@ float sunlit(vec3 p) {
     return (row0 * (1.0 - f.y) + row1 + row2 + row3 * f.y) / 9.0;
 }
 
-float cloudLayers(ivec2 cell) {
-    int across = int(CloudColor.w);
-    ivec2 at = ((cell % across) + across) % across;
-    return texelFetch(CloudSampler, at, 0).r * 255.0 / 80.0;
-}
-
 // Light through the clouds.
 float cloudShade(vec3 p) {
     if (Clouds.w <= 0.0 || Light.y < 0.05) { return 1.0; }
-    float t = (Clouds.z + 2.0 - p.y) / Light.y;
+    float t = (Clouds.z + 13.0 - p.y) / Light.y;
     if (t < 0.0) { return 1.0; }
-    vec2 cell = Clouds.xy + (p.xz + Light.xz * t) / CLOUD_CELL;
-    float cover = textureLod(CloudSampler, fract(cell / CloudColor.w), 0.0).r * 255.0 / 80.0;
-    return 1.0 - 0.45 * clamp(cover, 0.0, 1.0);
+    float edge = textureLod(CloudSampler, (Clouds.xy + p.xz + Light.xz * t) / CloudColor.w, 0.0).r;
+    return 1.0 - 0.6 * smoothstep(5.0, -10.0, edge);
 }
 
-// Minecraft's clouds as solid blocks of mist: the ray goes from cell to cell and gathers what lies in its way.
-vec4 clouds(vec3 dir, float limit) {
-    vec4 sum = vec4(0.0);
-    if (Clouds.w <= 0.0) { return sum; }
-    float dy = abs(dir.y) < 1e-4 ? 1e-4 : dir.y;
-    float a = Clouds.z / dy;
-    float b = (Clouds.z + CLOUD_TOP) / dy;
-    float t = max(min(a, b), 0.0);
-    float end = min(min(max(a, b), limit), 1500.0);
-    if (t >= end) { return sum; }
-    vec2 slope = dir.xz / CLOUD_CELL;
-    slope += vec2(equal(slope, vec2(0.0))) * 1e-6;
-    vec2 at = Clouds.xy + slope * t;
-    vec2 cell = floor(at);
-    vec2 way = sign(slope);
-    vec2 each = abs(1.0 / slope);
-    vec2 next = t + (cell + max(way, 0.0) - at) / slope;
-    vec3 side = vec3(0.0, dir.y > 0.0 ? -1.0 : 1.0, 0.0);
-    float through = 1.0;
-    float glow = pow(max(dot(dir, Light.xyz), 0.0), 8.0) * 0.4 * Light.w;
-    float before = -1.0; // Where the last cloud ended.
-    vec3 color = vec3(0.0);
-    for (int i = 0; i < 48; i++) {
-        float leave = min(min(next.x, next.y), end);
-        float layers = cloudLayers(ivec2(cell));
-        if (layers > 0.0) {
-            // Piled up and down from the middle, so it has steps from below as well.
-            float c = (Clouds.z + 6.0 - layers * 2.0) / dy;
-            float e = (Clouds.z + 6.0 + layers * 2.0) / dy;
-            float from = max(t, min(c, e));
-            float to = min(leave, max(c, e));
-            if (to > from) {
-                if (from > before + 0.01) {
-                    vec3 n = from > t ? vec3(0.0, dir.y > 0.0 ? -1.0 : 1.0, 0.0) : side;
-                    float up = clamp((dir.y * from - Clouds.z) / CLOUD_TOP, 0.0, 1.0);
-                    float bright = 0.86 + 0.10 * up + 0.03 * n.y + 0.06 * max(dot(n, Light.xyz), 0.0) * Light.w;
-                    color = CloudColor.rgb * (bright + LightColor.rgb * glow);
-                }
-                before = to;
-                float dense = (1.0 - exp(-(to - from) * 0.22)) * (1.0 - smoothstep(500.0, 1500.0, from));
-                sum.rgb += color * dense * through;
-                through *= 1.0 - dense;
-                if (through < 0.03) { break; }
-            }
-        }
-        if (leave >= end) { break; }
-        t = leave;
-        if (next.x < next.y) {
-            cell.x += way.x;
-            next.x += each.x;
-            side = vec3(-way.x, 0.0, 0.0);
-        } else {
-            cell.y += way.y;
-            next.y += each.y;
-            side = vec3(0.0, 0.0, -way.y);
+// The small picture of the rays, from its points at the same distance as this one.
+float rays(float far) {
+    vec2 at = texCoord * vec2(textureSize(RaysSampler, 0));
+    ivec2 middle = ivec2(at);
+    ivec2 last = textureSize(RaysSampler, 0) - 1;
+    vec2 f = fract(at) - 0.5;
+    float sum = 0.0;
+    float weight = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 r = texelFetch(RaysSampler, clamp(middle + ivec2(x, y), ivec2(0), last), 0).rg;
+            if (r.g <= 0.0) { continue; }
+            float apart = abs(r.g - far) / (min(r.g, far) + 0.001);
+            float w = 1.0 / (0.01 + apart * apart * 8.0);
+            sum += r.r * w;
+            weight += w;
         }
     }
-    return vec4(sum.rgb, 1.0 - through) * Clouds.w;
+    return weight > 0.0 ? sum / weight : 0.0;
 }
 
 void main() {
@@ -198,24 +153,58 @@ void main() {
     ivec2 pixel = clamp(ivec2(placeOf(d) * size), ivec2(0), ivec2(size) - 1);
     float raw = texelFetch(DepthSampler, pixel, 0).r;
     vec3 ray = toWorld(d);
-    float limit = 1e5;
+    float day = Light.w * Depth.w;
+    float limit = 6e4;
+    float shine = 0.0; // What bloom starts from; kept in the picture's alpha until look_glow.fsh.
     if (raw > 0.0) {
         vec3 surface = ray / dot(d, AxisForward.xyz) * along(raw);
         limit = length(surface);
+        // Written by the terrain's shaders, see compat/TerrainMarks.java.
+        float mark = texelFetch(InSampler, pixel, 0).a;
+        float lamp = clamp((1.0 - mark) / 0.4, 0.0, 1.0);
+        shine = mark < 0.45 ? clamp((0.3 - mark) / 0.3, 0.0, 1.0) : 0.0;
+        float lit = 0.0;
         if (Light.w > 0.0) {
             vec3 n = normalAt(pixel, size, pointAt(pixel, size));
-            float facing = dot(n, Light.xyz);
-            float lit = smoothstep(0.0, 0.3, facing);
+            lit = smoothstep(0.0, 0.4, dot(n, Light.xyz));
             float near = 1.0 - smoothstep(ShadeColor.w * 0.8, ShadeColor.w * 0.97, limit);
             if (lit > 0.0 && near > 0.0) {
                 float texel = 2.0 * ShadeColor.w / float(textureSize(SunSampler, 0).x);
                 lit *= mix(1.0, sunlit(surface + n * texel * 1.8 + Light.xyz * 0.03), near);
             }
             lit *= cloudShade(surface);
-            color *= mix(vec3(1.0), mix(ShadeColor.rgb, LightColor.rgb, lit), Light.w);
+            // Minecraft darkens sides whatever the sun does; those it shines on get that back.
+            float fixedShade = dot(n * n, vec3(0.6, n.y > 0.0 ? 1.0 : 0.5, 0.8));
+            vec3 light = mix(mix(ShadeColor.rgb, vec3(1.0), lamp * lamp * 0.8), LightColor.rgb / mix(1.0, fixedShade, 0.65), lit);
+            color *= mix(vec3(1.0), light, Light.w);
         }
+        // Lamps are warm, most of all where the sun is not.
+        color *= 1.0 + vec3(0.55, 0.26, 0.02) * lamp * lamp * lamp * (1.0 - lit * day);
+        color *= 1.0 + shine * vec3(0.55, 0.50, 0.45);
+    } else {
+        float disc = smoothstep(0.93, 0.965, dot(normalize(ray), Light.xyz)) * smoothstep(0.80, 0.97, min(color.r, min(color.g, color.b)));
+        shine = disc * mix(0.35, 1.0, Depth.w) * step(0.0, Light.y);
+        // A deeper blue overhead.
+        float high = smoothstep(-0.05, 0.75, normalize(ray).y) * (1.0 - disc);
+        color *= mix(vec3(1.0), vec3(0.62, 0.78, 0.86), high * day);
     }
-    vec4 cloud = clouds(normalize(ray), limit);
-    color = color * (1.0 - cloud.a) + cloud.rgb;
-    fragColor = vec4(clamp(color, 0.0, 1.0) * cover, 1.0);
+
+    // Richer colours, and what is too bright eases into white.
+    float grey = dot(color, vec3(0.3, 0.59, 0.11));
+    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day), 0.0);
+    color = mix(color, color * color * (3.0 - 2.0 * min(color, 1.0)), 0.14 * day);
+    color = mix(color, 0.8 + 0.2 * (1.0 - exp((0.8 - color) * 5.0)), step(0.8, color));
+
+    if (Clouds.w > 0.0) {
+        vec4 cloud = textureLod(CloudsSampler, texCoord, 0.0);
+        vec2 slab = cloudSlab(normalize(ray));
+        cloud *= raw > 0.0 ? clamp((limit - slab.x) / 40.0, 0.0, 1.0) : 1.0;
+        color = color * (1.0 - cloud.a) + cloud.rgb;
+        shine *= 1.0 - cloud.a;
+    }
+    if (Light.w > 0.0) {
+        vec3 air = min(LightColor.rgb * 0.8 * rays(limit / 1000.0), 1.0);
+        color = 1.0 - (1.0 - min(color, 1.0)) * (1.0 - air);
+    }
+    fragColor = vec4(clamp(color, 0.0, 1.0) * cover, shine * cover);
 }

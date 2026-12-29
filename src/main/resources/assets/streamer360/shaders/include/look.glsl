@@ -13,15 +13,15 @@ layout(std140) uniform S360Look {
     vec4 WorldX;      // rows: from the picture's space to the world's
     vec4 WorldY;
     vec4 WorldZ;
-    vec4 Depth;       // the projection's m22 and m32; 1 where depth is stored from 0 to 1; seconds
+    vec4 Depth;       // the projection's m22 and m32; 1 where depth is stored from 0 to 1; 1 by day, 0 at night
     vec4 SunX;        // rows: from the world to the sun map
     vec4 SunY;
     vec4 SunZ;
     vec4 Light;       // towards the sun or moon; how strong it is
     vec4 LightColor;  // w: godrays
     vec4 ShadeColor;  // w: blocks the sun map reaches
-    vec4 Clouds;      // the camera's place in cloud cells; the clouds' bottom above it; opacity
-    vec4 CloudColor;  // w: cells across
+    vec4 Clouds;      // the camera's place in the pattern; the clouds' bottom above it; opacity
+    vec4 CloudColor;  // w: blocks until the pattern repeats
 };
 
 const float PI = 3.14159265358979;

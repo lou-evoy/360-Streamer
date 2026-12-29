@@ -22,10 +22,13 @@ public abstract class SodiumFacingMixin {
 	@Shadow
 	@Final
 	private static int MODEL_NEG_X;
+	@Shadow
+	@Final
+	private static int MODEL_POS_Z;
 
 	@ModifyReturnValue(method = "getVisibleFaces", at = @At("RETURN"))
 	private static int s360$facingTheSun(int faces) {
 		Vector3f light = Look.light();
-		return light == null ? faces : faces | 1 << MODEL_POS_Y | 1 << (light.x > 0 ? MODEL_POS_X : MODEL_NEG_X);
+		return light == null ? faces : faces | 1 << MODEL_POS_Y | 1 << (light.x > 0 ? MODEL_POS_X : MODEL_NEG_X) | 1 << MODEL_POS_Z;
 	}
 }

@@ -1,7 +1,8 @@
 #version 330
 #extension GL_ARB_separate_shader_objects : require
 
-// Godrays: how much of the air in front of each pixel the sun reaches. Drawn small and smoothed by look_glow.fsh.
+// Godrays: how much sunlight the air in front of each pixel sends to the eye, and how far away the pixel is. Drawn small;
+// look_face.fsh takes for each of its pixels what belongs to the same distance, so nothing spreads past an edge.
 
 #include <streamer360:look.glsl>
 
@@ -12,7 +13,7 @@ layout(location = 0) in vec2 texCoord;
 
 layout(location = 0) out vec4 fragColor;
 
-const int STEPS = 20;
+const int STEPS = 24;
 
 void main() {
     vec2 p = texCoord * 2.0 - 1.0;
@@ -21,26 +22,22 @@ void main() {
     vec3 d = direction(p);
     if (faceOf(d) != int(Mode.z + 0.5)) { discard; }
 
-    float ahead = along(textureLod(DepthSampler, placeOf(d), 0.0).r);
+    ivec2 size = textureSize(DepthSampler, 0);
+    ivec2 pixel = clamp(ivec2(placeOf(d) * vec2(size)), ivec2(0), size - 1);
     vec3 ray = toWorld(d) / dot(d, AxisForward.xyz);
-    float far = ahead * length(ray);
+    float far = along(texelFetch(DepthSampler, pixel, 0).r) * length(ray);
     float reach = min(far, ShadeColor.w * 0.9);
     ray = normalize(ray);
+    // Nine offsets in a square of 3 x 3, which is what gets averaged.
+    ivec2 tile = ivec2(gl_FragCoord.xy) % 3;
+    float offset = (float((tile.x * 4 + tile.y * 3) % 9) + 0.5) / 9.0;
     float lit = 0.0;
-    float jitter = grain(gl_FragCoord.xy);
     for (int i = 0; i < STEPS; i++) {
-        // Closer together near the camera, where rays are seen best.
-        float s = (float(i) + jitter) / float(STEPS);
-        vec3 place = sunPlace(ray * reach * s * s);
-        lit += step(textureLod(SunSampler, place.xy, 0.0).r, place.z) * s;
+        vec3 place = sunPlace(ray * reach * (float(i) + offset) / float(STEPS));
+        lit += step(textureLod(SunSampler, place.xy, 0.0).r, place.z);
     }
-    lit *= 2.0 / float(STEPS);
+    lit = 1.0 - exp(-lit / float(STEPS) * reach * 0.014);
     float towards = max(dot(ray, Light.xyz), 0.0);
-    float phase = 0.07 + 0.45 * pow(towards, 3.0) + 0.60 * pow(towards, 12.0);
-    float air = 1.0 - exp(-reach / 50.0);
-    // Shafts stand out against what is in shade; an open sky is bright already and keeps its square sun.
-    lit *= sqrt(lit);
-    air *= mix(1.0, 0.12, smoothstep(30.0, 180.0, far));
-    float light = lit * phase * air * LightColor.w;
-    fragColor = vec4(LightColor.rgb * light / (1.0 + light), 1.0);
+    float phase = 0.05 + 0.50 * pow(towards, 4.0) + 0.45 * pow(towards, 20.0);
+    fragColor = vec4(lit * phase * LightColor.w, min(far, 60000.0) / 1000.0, 0.0, 1.0);
 }

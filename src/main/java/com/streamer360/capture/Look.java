@@ -6,6 +6,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.systems.SamplerCache;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
@@ -24,6 +25,7 @@ import com.streamer360.StreamConfig;
 import com.streamer360.Streamer360;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -38,6 +40,7 @@ import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 
 /**
  * Minecraft's own look with sun shadows, solid clouds, godrays and bloom. The world is drawn as ever; everything here is
@@ -50,22 +53,31 @@ public final class Look {
 	private static final int MAP_SIZE = 3072;
 	private static final double FAR_MOVE = 2;
 	private static final long OLD_NANOS = 150_000_000L;
+	/** How far the path of the sun leans to the south, in degrees. */
+	public static final float LEAN = 35;
+	private static final float SOUTH = (float) Math.sin(Math.toRadians(LEAN));
+	private static final float UP = (float) Math.cos(Math.toRadians(LEAN));
+	/** Blocks along the side of one cell of the clouds' pattern, twice the game's, and points of the distances in it. */
+	private static final int CELL = 24;
+	private static final int POINTS = 4;
 	private static final int GLOW_LEVELS = 6;
-	private static final float GLOW_STRENGTH = 0.17F;
+	private static final float GLOW_STRENGTH = 0.27F;
 	private static final Vector4f BLACK = new Vector4f(0, 0, 0, 1);
 	private static final Identifier CLOUDS = Identifier.withDefaultNamespace("textures/environment/clouds.png");
 
 	private static final RenderPassLayout FLOATS = RenderPassLayout.simple("360 Glow", GpuFormat.RG11B10_FLOAT);
+	private static final RenderPassLayout RAY = RenderPassLayout.simple("360 Rays", GpuFormat.RG16_FLOAT);
 	private static final RenderPipeline FACE = pipeline("look_face", "S360Look", ColorTargetState.DEFAULT, "InSampler",
-		"DepthSampler", "SunSampler", "CloudSampler");
+		"DepthSampler", "SunSampler", "CloudSampler", "CloudsSampler", "RaysSampler");
+	private static final RenderPipeline CLOUDS_PASS = pipeline("look_clouds", "S360Look", ColorTargetState.DEFAULT, "CloudSampler");
 	private static final RenderPipeline RAYS = pipeline("look_rays", "S360Look", ColorTargetState.DEFAULT, "DepthSampler",
 		"SunSampler");
 	private static final RenderPipeline GLOW = pipeline("look_glow", "S360Glow", ColorTargetState.DEFAULT, "InSampler");
 	private static final RenderPipeline GLOW_ADD = pipeline("look_glow", "S360Glow",
 		new ColorTargetState(BlendFunction.ADDITIVE), "InSampler");
-	/** Light over light never gets brighter than white. */
+	/** Light over light never gets brighter than white. The alpha, where the glow began, becomes solid again. */
 	private static final RenderPipeline GLOW_OVER = pipeline("look_glow", "S360Glow",
-		new ColorTargetState(new BlendFunction(BlendFactor.ONE, BlendFactor.ONE_MINUS_SRC_COLOR, BlendFactor.ZERO, BlendFactor.ONE)),
+		new ColorTargetState(new BlendFunction(BlendFactor.ONE, BlendFactor.ONE_MINUS_SRC_COLOR, BlendFactor.ONE, BlendFactor.ZERO)),
 		"InSampler");
 
 	private static int made;
@@ -83,17 +95,19 @@ public final class Look {
 			.build();
 	}
 
-	/** What one picture needs besides itself: the rays, and the picture halved again and again. */
+	/** What one picture needs besides itself: the rays, the clouds, and the picture halved again and again. */
 	private static final class Buffers {
 		final int width;
 		final int height;
 		final RenderTarget rays;
+		final RenderTarget clouds;
 		final List<RenderTarget> glow = new ArrayList<>();
 
 		Buffers(int width, int height) {
 			this.width = width;
 			this.height = height;
-			rays = new TextureTarget("360 rays", Math.max(1, width / 4), Math.max(1, height / 4), GpuFormat.RG11B10_FLOAT, null);
+			rays = new TextureTarget("360 rays", Math.max(1, width / 4), Math.max(1, height / 4), GpuFormat.RG16_FLOAT, null);
+			clouds = new TextureTarget("360 clouds", Math.max(1, width / 2), Math.max(1, height / 2), GpuFormat.RGBA8_UNORM, null);
 			for (int i = 0, shrink = 4; i < GLOW_LEVELS; i++, shrink *= 2) {
 				glow.add(new TextureTarget("360 glow", Math.max(1, width / shrink), Math.max(1, height / shrink),
 					GpuFormat.RG11B10_FLOAT, null));
@@ -102,17 +116,20 @@ public final class Look {
 
 		void close() {
 			rays.destroyBuffers();
+			clouds.destroyBuffers();
 			glow.forEach(RenderTarget::destroyBuffers);
 		}
 	}
 
 	private static final Vector3f towardsLight = new Vector3f(0, 1, 0);
 	private static boolean lighting;
+	private static boolean leaning;
 
 	private final @Nullable Buffers[] buffers = new Buffers[2];
 	private @Nullable RenderTarget sunMap;
 	private @Nullable RenderTarget clouds;
 	private int cloudCells;
+	private float day;
 	private boolean drewLast;
 	private long drawnAt;
 	private @Nullable Object level;
@@ -133,6 +150,11 @@ public final class Look {
 	/** Which way the light comes from while this look is on; terrain facing it has to be drawn too. Null when off. */
 	public static @Nullable Vector3f light() {
 		return lighting ? towardsLight : null;
+	}
+
+	/** Whether the sky being drawn is this look's. */
+	public static boolean leaning() {
+		return leaning;
 	}
 
 	/** Reads the sky; gives back the view to draw the sun map with, or null when the last one still serves. */
@@ -183,21 +205,24 @@ public final class Look {
 	private void readSky(LevelRenderState state) {
 		var sky = state.skyRenderState;
 		light.set(0, 1, 0, 0);
+		day = 1;
+		leaning = sky.skybox == DimensionType.Skybox.OVERWORLD;
 		if (sky.skybox != DimensionType.Skybox.OVERWORLD) return;
 		// SkyRenderer turns the sun up from the east by this angle.
 		boolean day = Math.cos(sky.sunAngle) > -0.02;
 		float angle = day ? sky.sunAngle : sky.moonAngle;
-		float height = (float) Math.cos(angle);
+		float height = (float) Math.cos(angle) * UP;
+		this.day = day ? 1 : 0;
 		float strength = smooth(0.0F, 0.12F, height) * (0.15F + 0.85F * sky.rainBrightness);
-		light.set((float) -Math.sin(angle), height, 0, strength);
+		light.set((float) -Math.sin(angle), height, (float) Math.cos(angle) * SOUTH, strength);
 		towardsLight.set(light.x, light.y, light.z);
 		float low = 1 - smooth(0.1F, 0.55F, height);
 		if (day) {
-			lightColor.set(1.26F + 0.10F * low, 1.20F - 0.10F * low, 1.08F - 0.30F * low, (2.0F + 2.2F * low) * strength);
-			shadeColor.set(0.80F, 0.80F, 0.84F, REACH);
+			lightColor.set(1.34F + 0.10F * low, 1.27F - 0.12F * low, 1.14F - 0.34F * low, (0.85F + 0.85F * low) * strength);
+			shadeColor.set(0.66F, 0.74F, 0.85F, REACH);
 		} else {
-			lightColor.set(1.12F, 1.18F, 1.30F, 0.25F * strength);
-			shadeColor.set(0.82F, 0.84F, 0.90F, REACH);
+			lightColor.set(1.10F, 1.20F, 1.38F, 0.16F * strength);
+			shadeColor.set(0.70F, 0.76F, 0.88F, REACH);
 		}
 	}
 
@@ -209,55 +234,66 @@ public final class Look {
 	private void readClouds(LevelRenderState state) {
 		if (clouds == null) loadClouds();
 		int argb = state.cloudColor;
-		cloudColor.set((argb >> 16 & 255) / 255F, (argb >> 8 & 255) / 255F, (argb & 255) / 255F, cloudCells);
+		cloudColor.set((argb >> 16 & 255) / 255F, (argb >> 8 & 255) / 255F, (argb & 255) / 255F, cloudCells * CELL);
 		cloudPlace.set(0, 0, 0, 0);
 		if ((argb >>> 24) == 0 || cloudCells == 0) return;
 		// Where CloudRenderer has them.
 		Vec3 camera = state.cameraRenderState.pos;
 		double drift = (state.gameTime % (cloudCells * 400L) + (double) state.worldPartialTicks) * 0.03;
-		double x = (camera.x + drift) / 12;
-		double z = (camera.z + 3.96) / 12;
-		x -= Math.floor(x / cloudCells) * cloudCells;
-		z -= Math.floor(z / cloudCells) * cloudCells;
-		cloudPlace.set((float) x, (float) z, (float) (state.cloudHeight - camera.y), (argb >>> 24) / 255F * 1.15F);
+		double around = cloudCells * (double) CELL;
+		double x = camera.x + drift;
+		double z = camera.z + 3.96;
+		x -= Math.floor(x / around) * around;
+		z -= Math.floor(z / around) * around;
+		cloudPlace.set((float) x, (float) z, (float) (state.cloudHeight - camera.y), (argb >>> 24) / 255F * 1.25F);
 		cloudPlace.w = Math.min(1, cloudPlace.w);
 	}
 
-	/** The game's own cloud pattern; the further inside a cloud, the higher it is piled. */
+	/** The game's own cloud pattern, as the distance to the clouds' edges: more than 0 outside, less inside. */
 	private void loadClouds() {
 		try (InputStream in = Minecraft.getInstance().getResourceManager().open(CLOUDS); NativeImage pattern = NativeImage.read(in)) {
 			int size = Math.min(pattern.getWidth(), pattern.getHeight());
-			NativeImage heights = new NativeImage(size, size, false);
-			for (int y = 0; y < size; y++) {
-				for (int x = 0; x < size; x++) {
-					int blocks = 0;
-					if (filled(pattern, x, y, size)) {
-						blocks = 4;
-						if (around(pattern, x, y, size, 1)) blocks = around(pattern, x, y, size, 2) ? 12 : 8;
-					}
-					int shade = blocks * 20; // Layers of four blocks, 80 each.
-					heights.setPixel(x, y, 0xFF000000 | shade << 16 | shade << 8 | shade);
+			boolean[] filled = new boolean[size * size];
+			for (int i = 0; i < filled.length; i++) filled[i] = (pattern.getPixel(i % size, i / size) >>> 24) >= 10;
+			int across = size * POINTS;
+			ByteBuffer distances = MemoryUtil.memAlloc(across * across * 2);
+			try {
+				for (int y = 0; y < across; y++) {
+					for (int x = 0; x < across; x++) distances.putShort(Float.floatToFloat16(distance(filled, size, x, y)));
 				}
+				distances.flip();
+				clouds = new TextureTarget("360 Streamer clouds", across, across, GpuFormat.R16_FLOAT, null);
+				RenderSystem.getDevice().createCommandEncoder().writeToTexture(clouds.getColorTexture(), distances, 0, 0, 0, 0,
+					across, across);
+			} finally {
+				MemoryUtil.memFree(distances);
 			}
-			clouds = new TextureTarget("360 Streamer clouds", size, size, GpuFormat.RGBA8_UNORM, null);
-			RenderSystem.getDevice().createCommandEncoder().writeToTexture(clouds.getColorTexture(), heights.getPixelBytes(), 0, 0, 0, 0,
-				size, size);
-			heights.close();
 			cloudCells = size;
 		} catch (IOException e) {
 			Streamer360.LOGGER.warn("The cloud pattern could not be read; there will be no clouds in the stream", e);
-			clouds = new TextureTarget("360 Streamer clouds", 1, 1, GpuFormat.RGBA8_UNORM, null);
+			clouds = new TextureTarget("360 Streamer clouds", 1, 1, GpuFormat.R16_FLOAT, null);
 			cloudCells = 0;
 		}
 	}
 
-	private static boolean filled(NativeImage pattern, int x, int y, int size) {
-		return (pattern.getPixel(Math.floorMod(x, size), Math.floorMod(y, size)) >>> 24) >= 10;
-	}
-
-	private static boolean around(NativeImage pattern, int x, int y, int size, int far) {
-		return filled(pattern, x - far, y, size) && filled(pattern, x + far, y, size) && filled(pattern, x, y - far, size)
-			&& filled(pattern, x, y + far, size);
+	private static float distance(boolean[] filled, int size, int x, int y) {
+		int cellX = x / POINTS;
+		int cellY = y / POINTS;
+		boolean inside = filled[cellY * size + cellX];
+		// In cells, from the middle of this point; what is further than two cells does not matter.
+		float px = (x + 0.5F) / POINTS;
+		float py = (y + 0.5F) / POINTS;
+		float least = 4;
+		for (int j = cellY - 2; j <= cellY + 2; j++) {
+			for (int i = cellX - 2; i <= cellX + 2; i++) {
+				if (filled[Math.floorMod(j, size) * size + Math.floorMod(i, size)] == inside) continue;
+				float dx = Math.max(Math.max(i - px, px - i - 1), 0);
+				float dy = Math.max(Math.max(j - py, py - j - 1), 0);
+				least = Math.min(least, dx * dx + dy * dy);
+			}
+		}
+		float blocks = (float) Math.sqrt(least) * CELL;
+		return inside ? -blocks : blocks;
 	}
 
 	/** One view's part of a picture, shaded, and the rays in front of it. {@code block} says where it goes. */
@@ -267,23 +303,31 @@ public final class Look {
 		RenderTarget map = sunMap != null ? sunMap : view;
 		Matrix4f back = new Matrix4f(surroundings).invert();
 		GpuTextureView depth = view.getDepthTextureView();
-		draw(FACE, RenderPassLayouts.COLOR_ONLY, "360 look", to, first, uniforms(block, back, projection), "S360Look", area,
-			new Bind("InSampler", view.getColorTextureView(), true), new Bind("DepthSampler", depth, false),
-			new Bind("SunSampler", map.getDepthTextureView(), false), new Bind("CloudSampler", clouds.getColorTextureView(), true));
-		if (light.w <= 0) {
-			if (first) clear(own.rays);
-			return;
-		}
 		Vector4f size = new Vector4f(block.size);
-		block.size(own.rays.width, own.rays.height);
-		int[] small = area == null ? null : new int[] {area[0] / 4, area[1] / 4,
-			Math.min(area[2] / 4 + 2, own.rays.width - area[0] / 4), Math.min(area[3] / 4 + 2, own.rays.height - area[1] / 4)};
-		draw(RAYS, FLOATS, "360 rays", own.rays, first, uniforms(block, back, projection), "S360Look", small,
-			new Bind("DepthSampler", depth, false), new Bind("SunSampler", map.getDepthTextureView(), false));
+		if (first && cloudPlace.w > 0) {
+			block.size(own.clouds.width, own.clouds.height);
+			draw(CLOUDS_PASS, RenderPassLayouts.COLOR_ONLY, "360 clouds", own.clouds, true, uniforms(block, back, projection),
+				"S360Look", null, new Bind("CloudSampler", clouds.getColorTextureView(), Filter.AROUND));
+			StageTimes.mark("clouds");
+		}
+		if (light.w > 0) {
+			block.size(own.rays.width, own.rays.height);
+			int[] small = area == null ? null : new int[] {area[0] / 4, area[1] / 4,
+				Math.min(area[2] / 4 + 2, own.rays.width - area[0] / 4), Math.min(area[3] / 4 + 2, own.rays.height - area[1] / 4)};
+			draw(RAYS, RAY, "360 rays", own.rays, first, uniforms(block, back, projection), "S360Look", small,
+				new Bind("DepthSampler", depth, Filter.POINT), new Bind("SunSampler", map.getDepthTextureView(), Filter.POINT));
+			StageTimes.mark("rays");
+		}
 		block.size.set(size);
+		draw(FACE, RenderPassLayouts.COLOR_ONLY, "360 look", to, first, uniforms(block, back, projection), "S360Look", area,
+			new Bind("InSampler", view.getColorTextureView(), Filter.SMOOTH), new Bind("DepthSampler", depth, Filter.POINT),
+			new Bind("SunSampler", map.getDepthTextureView(), Filter.POINT),
+			new Bind("CloudSampler", clouds.getColorTextureView(), Filter.AROUND),
+			new Bind("CloudsSampler", own.clouds.getColorTextureView(), Filter.SMOOTH),
+			new Bind("RaysSampler", own.rays.getColorTextureView(), Filter.POINT));
 	}
 
-	/** Bloom and rays over a picture all views are in. */
+	/** Bloom over a picture all views are in. */
 	void finish(RenderTarget picture, boolean window, StreamConfig config) {
 		Buffers own = buffers(window, picture);
 		boolean fisheye = !window && config.format == StreamConfig.Format.FISHEYE;
@@ -295,9 +339,8 @@ public final class Look {
 			from = to;
 		}
 		for (int i = own.glow.size() - 1; i > 0; i--) {
-			glow(GLOW_ADD, FLOATS, 3, i == 1 ? 0.85F * GLOW_STRENGTH : 0.85F, own.glow.get(i), own.glow.get(i - 1), i == 1, fisheye, joined);
+			glow(GLOW_ADD, FLOATS, 3, i == 1 ? 0.92F * GLOW_STRENGTH : 0.92F, own.glow.get(i), own.glow.get(i - 1), i == 1, fisheye, joined);
 		}
-		glow(GLOW_ADD, FLOATS, 5, 1, own.rays, own.glow.getFirst(), false, fisheye, joined);
 		glow(GLOW_OVER, RenderPassLayouts.COLOR_ONLY, 4, 1, own.glow.getFirst(), picture, false, fisheye, joined);
 	}
 
@@ -309,7 +352,7 @@ public final class Look {
 				.putVec4(to.width, to.height, 1F / to.width, 1F / to.height));
 		}
 		draw(pipeline, layout, "360 glow", to, clear, block, "S360Glow", null,
-			new Bind("InSampler", from.getColorTextureView(), true));
+			new Bind("InSampler", from.getColorTextureView(), Filter.SMOOTH));
 	}
 
 	private Buffers buffers(boolean window, RenderTarget picture) {
@@ -329,7 +372,7 @@ public final class Look {
 			block.put(b);
 			b.putVec4(back.m00(), back.m10(), back.m20(), 0).putVec4(back.m01(), back.m11(), back.m21(), 0)
 				.putVec4(back.m02(), back.m12(), back.m22(), 0)
-				.putVec4(projection.m22(), projection.m32(), zeroToOne ? 1 : 0, 0)
+				.putVec4(projection.m22(), projection.m32(), zeroToOne ? 1 : 0, day)
 				.putVec4(toMap.m00(), toMap.m10(), toMap.m20(), toMap.m30())
 				.putVec4(toMap.m01(), toMap.m11(), toMap.m21(), toMap.m31())
 				.putVec4(toMap.m02(), toMap.m12(), toMap.m22(), toMap.m32())
@@ -344,11 +387,9 @@ public final class Look {
 			GpuBuffer.USAGE_UNIFORM);
 	}
 
-	private static void clear(RenderTarget target) {
-		RenderSystem.getDevice().createCommandEncoder().clearColorTexture(target.getColorTexture(), BLACK);
-	}
+	private enum Filter { POINT, SMOOTH, AROUND }
 
-	private record Bind(String name, GpuTextureView view, boolean smooth) {
+	private record Bind(String name, GpuTextureView view, Filter filter) {
 	}
 
 	private static void draw(RenderPipeline pipeline, RenderPassLayout layout, String name, RenderTarget to, boolean clear,
@@ -359,8 +400,9 @@ public final class Look {
 			pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
 			pass.setUniform(block, uniforms);
 			for (Bind bind : binds) {
-				pass.setUniform(bind.name, bind.view,
-					RenderSystem.getSamplerCache().getClampToEdge(bind.smooth ? FilterMode.LINEAR : FilterMode.NEAREST));
+				SamplerCache samplers = RenderSystem.getSamplerCache();
+				pass.setUniform(bind.name, bind.view, bind.filter == Filter.AROUND ? samplers.getRepeat(FilterMode.LINEAR)
+					: samplers.getClampToEdge(bind.filter == Filter.SMOOTH ? FilterMode.LINEAR : FilterMode.NEAREST));
 			}
 			if (area != null) pass.enableScissor(area[0], area[1], area[2], area[3]);
 			pass.draw(3, 1, 0, 0);
@@ -370,6 +412,7 @@ public final class Look {
 	/** Gives the memory back when the look or the stream is switched off. */
 	void release() {
 		lighting = false;
+		leaning = false;
 		for (int i = 0; i < buffers.length; i++) {
 			if (buffers[i] != null) buffers[i].close();
 			buffers[i] = null;

@@ -4,6 +4,7 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "CameraMixin",
+    "FluidRendererMixin",
     "FramerateLimitTrackerMixin",
     "FrontendGpuDeviceAccessor",
     "GameRendererAccessor",
@@ -11,7 +12,11 @@
     "LevelExtractorMixin",
     "LevelRendererMixin",
     "MinecraftMixin",
-    "SingleQuadParticleMixin"
+    "ModelBlockRendererMixin",
+    "SectionBufferBuilderMixin",
+    "ShaderManagerMixin",
+    "SingleQuadParticleMixin",
+    "SkyRendererMixin"
   ],
   "injectors": { "defaultRequire": 1 }
 }
