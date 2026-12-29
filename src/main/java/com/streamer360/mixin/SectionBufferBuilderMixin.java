@@ -15,12 +15,14 @@ public abstract class SectionBufferBuilderMixin {
 	@Unique
 	private int s360$kind;
 
-	/** The light is taken apart and put together in steps of 16 here, which would lose the mark of what shines. */
+	/** The light is taken apart and put together in steps of 16 here, which would lose the marks. */
 	@WrapOperation(method = "addQuad(FFFLnet/minecraft/client/resources/model/geometry/BakedQuad;Lcom/mojang/blaze3d/vertex/QuadInstance;)V",
 		at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/QuadInstance;getLightCoordsWithEmission(II)I"))
 	private int s360$keepMark(QuadInstance quad, int vertex, int emission, Operation<Integer> light) {
 		int packed = light.call(quad, vertex, emission);
-		return (quad.getLightCoords(vertex) & 0xFF) == 0xFF ? packed | 0xFF : packed;
+		int marked = quad.getLightCoords(vertex) & 0xFF;
+		s360$kind = marked != 0xFF && (marked & 1) == 1 ? 3 : 0;
+		return marked == 0xFF ? packed | 0xFF : packed;
 	}
 
 	/** A fluid's light has whole levels, so the lower half of each corner's byte is free for what FluidRendererMixin marked. */

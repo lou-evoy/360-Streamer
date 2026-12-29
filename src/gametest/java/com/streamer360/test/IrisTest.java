@@ -61,6 +61,7 @@ public final class IrisTest implements FabricClientGameTest {
 				if (minecraft.options.renderDistance().get() != 16) minecraft.options.renderDistance().set(16);
 			});
 			context.waitTicks(60);
+			if (which.endsWith("-q")) context.runOnClient(minecraft -> minecraft.options.cloudStatus().set(net.minecraft.client.CloudStatus.FANCY));
 			measure(context, "plain", config -> config.ndi = true);
 			picture(context, which + "-none");
 			measure(context, "look", config -> config.look = true);
@@ -247,6 +248,10 @@ public final class IrisTest implements FabricClientGameTest {
 
 	private static void measure(ClientGameTestContext context, String name, Consumer<StreamConfig> change) {
 		context.runOnClient(minecraft -> change.accept(Streamer360.config()));
+		if (System.getProperty("s360.case", "").endsWith("-q")) { // Pictures only.
+			context.waitTicks(10);
+			return;
+		}
 		context.waitTicks(80);
 		context.computeOnClient(minecraft -> StageTimes.report());
 		int[] fps = new int[2];

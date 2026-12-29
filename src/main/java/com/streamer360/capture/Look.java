@@ -169,6 +169,8 @@ public final class Look {
 	private @Nullable RenderTarget dry;
 	private @Nullable RenderTarget falling;
 	private float day;
+	/** From 0 to 1 as the sun comes down in the afternoon, long before dusk: the light turns to cream. */
+	private float gold;
 	private double plane;
 	private int planeAxis = -1;
 	private long drawnAt;
@@ -331,8 +333,8 @@ public final class Look {
 		towardsLight.set(light.x, light.y, light.z);
 		float low = 1 - smooth(0.1F, 0.55F, height);
 		if (day) {
-			lightColor.set(1.34F + 0.10F * low, 1.27F - 0.12F * low, 1.14F - 0.34F * low, strength * sky.rainBrightness);
-			shadeColor.set(0.74F, 0.76F, 0.81F, REACH);
+			lightColor.set(1.34F + 0.10F * low, 1.27F - 0.12F * low, 1.14F - 0.42F * low, strength * sky.rainBrightness);
+			shadeColor.set(0.64F, 0.68F, 0.76F, REACH);
 		} else {
 			lightColor.set(1.10F, 1.20F, 1.38F, 0.16F * strength);
 			shadeColor.set(0.73F, 0.92F, 0.98F, REACH);
@@ -356,7 +358,7 @@ public final class Look {
 		if (!leaning || level == null) return;
 		float height = (float) Math.cos(sky.sunAngle);
 		float dry = sky.rainBrightness;
-		dusk.w = smooth(-0.24F, -0.02F, height) * (1 - smooth(0.08F, 0.40F, height)) * dry;
+		dusk.w = smooth(-0.24F, -0.02F, height) * (1 - smooth(0.08F, 0.46F, height)) * dry;
 		float target = smooth(0, 9, level.getBrightness(LightLayer.SKY, BlockPos.containing(camera)));
 		float passed = Math.min((now - openedAt) / 1e9F, 1);
 		openedAt = now;
@@ -369,10 +371,12 @@ public final class Look {
 		float most = Math.max(hue.x, Math.max(hue.y, hue.z));
 		if (most > 0.03F) hue.div(most);
 		else hue.set(0.47F, 0.65F, 1);
-		Vector3f high = new Vector3f(0.042F, 0.068F, 0.130F).lerp(new Vector3f(hue).mul(0.74F, 0.83F, 0.77F), day)
+		gold = (1 - smooth(0.50F, 0.76F, height)) * day;
+		Vector3f high = new Vector3f(0.042F, 0.068F, 0.130F).lerp(new Vector3f(hue).mul(0.62F, 0.75F, 0.74F)
+			.lerp(new Vector3f(0.50F, 0.54F, 0.66F), gold * 0.9F), day)
 			.lerp(new Vector3f(0.19F, 0.23F, 0.41F), dusk.w * 0.6F);
-		Vector3f low = new Vector3f(0.092F, 0.136F, 0.215F).lerp(new Vector3f(hue).lerp(new Vector3f(1), 0.58F)
-			.mul(0.92F, 0.96F, 0.91F), day).lerp(new Vector3f(0.55F, 0.47F, 0.52F), dusk.w * 0.45F);
+		Vector3f low = new Vector3f(0.092F, 0.136F, 0.215F).lerp(new Vector3f(hue).lerp(new Vector3f(1), 0.66F)
+			.mul(0.93F, 0.98F, 0.94F).lerp(new Vector3f(0.92F, 0.86F, 0.82F), gold * 0.9F), day).lerp(new Vector3f(0.55F, 0.47F, 0.52F), dusk.w * 0.45F);
 		high.lerp(new Vector3f(0.10F, 0.12F, 0.15F).lerp(new Vector3f(0.43F, 0.48F, 0.53F), day), 1 - dry);
 		low.lerp(new Vector3f(0.135F, 0.16F, 0.195F).lerp(new Vector3f(0.57F, 0.61F, 0.65F), day), 1 - dry);
 		float storm = 1 - 0.45F * level.getThunderLevel(1);
@@ -381,7 +385,7 @@ public final class Look {
 		sun.set((float) -Math.sin(sky.sunAngle), height * UP, height * SOUTH, smooth(-0.24F, 0.05F, height) * dry * dry);
 		fog.set(mix(low.x, dusk.x * 0.8F, dusk.w * 0.3F), mix(low.y, dusk.y * 0.8F, dusk.w * 0.3F),
 			mix(low.z, dusk.z * 0.8F, dusk.w * 0.3F),
-			air ? (0.0030F - 0.0011F * day + 0.0014F * dusk.w) * (3.0F - 2.0F * dry) * open : 0);
+			air ? (0.0030F - 0.0017F * day + 0.0014F * dusk.w) * (3.0F - 2.0F * dry) * open : 0);
 		ownSky = air && !camera.fogData.shouldCreateBossFog && !camera.entityRenderState.doesMobEffectBlockSky;
 		if (!ownSky) return;
 		// As it comes back out of the view, which keeps 8 bits.
@@ -403,6 +407,7 @@ public final class Look {
 		int argb = state.cloudColor;
 		float dry = (0.72F + 0.28F * state.skyRenderState.rainBrightness) / 255F;
 		cloudColor.set((argb >> 16 & 255) * dry, (argb >> 8 & 255) * dry, (argb & 255) * dry, cloudCells * CELL);
+		cloudColor.mul(1, 1 - 0.07F * gold, 1 - 0.16F * gold, 1);
 		if (ownSky) { // Under rain they are hardly more than a shade of the sky.
 			float wet = (1 - state.skyRenderState.rainBrightness) * 0.85F;
 			cloudColor.set(mix(cloudColor.x, horizon.x * 1.30F, wet), mix(cloudColor.y, horizon.y * 1.20F, wet),

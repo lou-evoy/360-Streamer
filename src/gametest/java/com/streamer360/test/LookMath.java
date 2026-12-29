@@ -394,6 +394,20 @@ final class LookMath {
 		}).count() / (x.length / 4.0);
 	}
 
+	/** The first few places where two pictures differ, and by how much. */
+	static String where(Frames.Series a, Frames.Series b) {
+		byte[] x = a.colours[0];
+		byte[] y = b.colours[0];
+		StringBuilder places = new StringBuilder();
+		for (int i = 0, last = -10_000, found = 0; i < x.length && found < 12; i++) {
+			if (x[i] == y[i] || i - last < 10_000) continue;
+			last = i;
+			found++;
+			places.append(String.format("%d,%d %d>%d  ", i / 4 % a.width, i / 4 / a.width, x[i] & 255, y[i] & 255));
+		}
+		return places.toString();
+	}
+
 	/** The share of pixels the look makes clearly brighter, for places no light gets into. */
 	static double brighter(Frames.Series look, Frames.Series plain) {
 		return IntStream.range(0, look.light[0].length).parallel()

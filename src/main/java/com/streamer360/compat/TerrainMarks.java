@@ -5,6 +5,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.GrowingPlantBlock;
+import net.minecraft.world.level.block.HangingMossBlock;
+import net.minecraft.world.level.block.HangingRootsBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.SugarCaneBlock;
+import net.minecraft.world.level.block.VegetationBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
@@ -12,14 +20,16 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Lets the mod's own look know what shines and what is fluid. Blocks that give light carry a block light of 255 in their
  * vertices, which looks the same as the usual 240; the terrain's shaders, the game's and Sodium's, then leave a mark in the
- * alpha of the pixels they draw, which nothing else reads: 1 to 0.6 for lamplight falling on something, 0.45 to 0.32 for
- * lava, 0.3 to 0 for what shines. Water carries how deep it is at each corner, and while the look is on it is drawn in one
+ * alpha of the pixels they draw, which nothing else reads: 1 to 0.6 for lamplight falling on something, 0.585 to 0.475 for
+ * the same on leaves and plants, 0.45 to 0.32 for lava, 0.3 to 0 for what shines. In the vertices leaves and plants have an
+ * odd block light, everything else an even one. Water carries how deep it is at each corner, and while the look is on it is drawn in one
  * colour that hides more of the ground the deeper it is, instead of with the game's texture.
  */
 public final class TerrainMarks {
 	/** Bits of the packed light that nothing uses. */
 	public static final int SHINES = 0x100;
 	public static final int LAVA = 0x200;
+	public static final int PLANT = 0x400;
 	public static final int WATER_SHIFT = 24;
 	/** The fog's opacity, which the terrain's shaders are given anyway, while the look is on. Too close to 1 to be seen. */
 	public static final float LOOK_FOG = 0.997F;
@@ -36,7 +46,7 @@ public final class TerrainMarks {
 
 	private static final String FRAGMENT = """
 
-		// s360_lamp: up to 1 lamplight, 2 what shines, 3 lava, from 4 on water and its depth, from 30 on water that flows.
+		// s360_lamp: up to 1 lamplight, -1 to -2 the same on leaves and plants, 2 what shines, 3 lava, from 4 on water and its depth, from 30 on water that flows.
 		vec4 s360_fluid(vec4 color, vec4 tint, vec4 fog, bool inside) {
 		    if (s360_lamp < 2.5 || fog.a < 0.99 || fog.a > 0.999) { return color; }
 		    if (s360_lamp < 3.5) {
@@ -62,6 +72,7 @@ public final class TerrainMarks {
 		    float most = max(color.r, max(color.g, color.b));
 		    if (lamp > 2.5) { return 0.45 - 0.13 * smoothstep(0.15, 0.75, color.g); }
 		    if (lamp > 1.5) { return 0.3 - 0.3 * smoothstep(0.35, 0.80, most); }
+		    if (lamp < -0.5) { return 0.585 - 0.11 * clamp(-1.0 - lamp, 0.0, 1.0); }
 		    return 1.0 - 0.4 * clamp(lamp, 0.0, 1.0);
 		}
 
@@ -72,6 +83,19 @@ public final class TerrainMarks {
 
 	public static boolean shines(int emission) {
 		return emission >= LEAST;
+	}
+
+	/** Whether the sun shines through it. */
+	public static boolean plant(BlockState state) {
+		Block block = state.getBlock();
+		return block instanceof LeavesBlock || block instanceof VegetationBlock || block instanceof VineBlock
+			|| block instanceof SugarCaneBlock || block instanceof GrowingPlantBlock || block instanceof HangingMossBlock
+			|| block instanceof HangingRootsBlock;
+	}
+
+	/** The mark of a block in the light of its vertices, for the game's own terrain and Fabric's. */
+	public static int light(int light, boolean shines, boolean plant) {
+		return shines ? light | 0xFF : plant ? light | 1 : light & ~1;
 	}
 
 	/** What a fluid's corners carry, 4 bits each: north-west, south-west, south-east, north-east. 0 when it is not water. */
@@ -114,7 +138,8 @@ public final class TerrainMarks {
 		int code = light >>> WATER_SHIFT & 15;
 		if (code != 0) return (code <= 8 ? code - 1 : 240 + code) | (level(light) << 4 | level(light >>> 16)) << 8;
 		if ((light & LAVA) != 0) return 0xFF | level(light >>> 16) >> 1 << 8;
-		return (light & SHINES) != 0 ? packed | 0xFF : packed;
+		if ((light & SHINES) != 0) return packed | 0xFF;
+		return packed & ~0xFF | ((light & PLANT) != 0 ? Math.min(packed & 0xFE, 246) | 1 : packed & 0xFE);
 	}
 
 	private static int level(int light) {
@@ -126,7 +151,7 @@ public final class TerrainMarks {
 			case "minecraft:shaders/core/terrain.vsh" -> {
 				String patched = replace(shader, source, "struct VertexData {", DEPTH_TABLE + "uint s360_kind;\n\nstruct VertexData {");
 				patched = replace(shader, patched, "int posPacked = int(packedData1.x);",
-					"int posPacked = int(packedData1.x);\n    s360_kind = packedData1.x >> 24; // 1 water, 2 lava, see SectionBufferBuilderMixin.");
+					"int posPacked = int(packedData1.x);\n    s360_kind = packedData1.x >> 24; // 1 water, 2 lava, 3 a plant, see SectionBufferBuilderMixin.");
 				yield vertex(shader, patched, 5, "VertexData vertexData = decodeVertex(TerrainVertexBuffer, BufferStartOffsets, gl_VertexIndex);", """
 
 				    s360_lamp = vertexData.UV2.x > 0.97 ? 2.0 : vertexData.UV2.x / 0.9412;
@@ -136,6 +161,8 @@ public final class TerrainMarks {
 				        vertexData.UV2.x = float(s360_light & 240u) / 255.0;
 				    } else if (s360_kind == 2u) {
 				        s360_lamp = 3.0;
+				    } else if (s360_kind == 3u) {
+				        s360_lamp = -1.0 - s360_lamp;
 				    }""");
 			}
 			case "minecraft:shaders/core/terrain.fsh" -> fragment(shader, fluid(shader, source, " * vertexColor;",
@@ -151,6 +178,8 @@ public final class TerrainMarks {
 				    } else if (a_LightAndData.x != 255u && (a_LightAndData.x < 8u || a_LightAndData.x > 248u)) {
 				        s360_lamp = 4.0 + S360_DEPTHS[a_LightAndData.x < 8u ? a_LightAndData.x + 1u : a_LightAndData.x - 240u];
 				        _vert_tex_light_coord = vec2(uvec2(a_LightAndData.y >> 4, a_LightAndData.y & 15u) * 16u + 8u) / 256.0;
+				    } else if (a_LightAndData.x < 249u && (a_LightAndData.x & 1u) == 1u) {
+				        s360_lamp = -1.0 - s360_lamp;
 				    }""");
 			}
 			case "sodium:shaders/blocks/block_layer_opaque.fsh" -> fragment(shader, fluid(shader, source, "color *= v_Color;",

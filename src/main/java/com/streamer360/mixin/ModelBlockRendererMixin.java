@@ -20,7 +20,8 @@ public abstract class ModelBlockRendererMixin {
 
 	@Inject(method = "putQuadWithTint", at = @At("HEAD"))
 	private void s360$mark(CallbackInfo info, @Local(argsOnly = true) BlockState state) {
-		if (!TerrainMarks.shines(state.getLightEmission())) return;
-		for (int i = 0; i < 4; i++) quadInstance.setLightCoords(i, quadInstance.getLightCoords(i) | 0xFF);
+		boolean shines = TerrainMarks.shines(state.getLightEmission());
+		boolean plant = TerrainMarks.plant(state);
+		for (int i = 0; i < 4; i++) quadInstance.setLightCoords(i, TerrainMarks.light(quadInstance.getLightCoords(i), shines, plant));
 	}
 }

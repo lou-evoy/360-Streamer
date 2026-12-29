@@ -15,16 +15,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = "net.caffeinemc.mods.sodium.client.render.chunk.compile.pipeline.BlockRenderer", remap = false)
 public abstract class SodiumBlockMixin {
 	@Unique
-	private boolean s360$shines;
+	private int s360$mark;
 
 	@Inject(method = "renderModel", at = @At("HEAD"))
 	private void s360$look(CallbackInfo info, @Local(argsOnly = true) BlockState state) {
-		s360$shines = TerrainMarks.shines(state.getLightEmission());
+		s360$mark = TerrainMarks.shines(state.getLightEmission()) ? TerrainMarks.SHINES : TerrainMarks.plant(state) ? TerrainMarks.PLANT : 0;
 	}
 
 	@ModifyExpressionValue(method = "bufferQuad", at = @At(value = "INVOKE",
 		target = "Lnet/caffeinemc/mods/sodium/client/render/model/MutableQuadViewImpl;sodium$getLight(I)I"))
 	private int s360$mark(int light) {
-		return s360$shines ? light | TerrainMarks.SHINES : light;
+		return light | s360$mark;
 	}
 }

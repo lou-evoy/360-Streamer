@@ -2,7 +2,7 @@
 
 vec3 skyColor(vec3 ray) {
     float up = max(ray.y, 0.0);
-    vec3 c = mix(Zenith.rgb, Horizon.rgb, exp(-up * 3.8));
+    vec3 c = mix(Zenith.rgb, Horizon.rgb, exp(-up * 3.4));
     float towards = max(dot(ray, Sun.xyz), 0.0);
     if (Dusk.w > 0.0) {
         // 1 below the sun, 0 opposite of it; even overhead.
@@ -17,7 +17,7 @@ vec3 skyColor(vec3 ray) {
     // The air shines around the sun, and a little around the moon.
     float wide = towards * towards;
     wide *= wide;
-    c = mix(c, mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.68, 0.36), Dusk.w), Sun.w * (0.13 * wide + 0.24 * pow(towards, 80.0)));
+    c = mix(c, mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.68, 0.36), Dusk.w), Sun.w * (0.20 * wide + 0.24 * pow(towards, 80.0)));
     return c + vec3(0.10, 0.13, 0.18) * Horizon.w * pow(max(-dot(ray, Sun.xyz), 0.0), 24.0) * (1.0 - c);
 }
 
