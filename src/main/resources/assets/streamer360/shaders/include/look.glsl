@@ -29,6 +29,10 @@ layout(std140) uniform S360Look {
     vec4 PastY;
     vec4 PastZ;
     vec4 Past;        // that picture's mode and half angle; 1 when there is one
+    vec4 Zenith;      // the sky overhead; blocks the world is drawn to
+    vec4 Horizon;     // the sky's edge; 1 at night
+    vec4 Backdrop;    // what the game leaves behind sun, moon and stars; 1 where this look makes the sky, up to 2 in rain
+    vec4 Sun;         // towards the sun, also when it is down; how much the air around it shines
 };
 
 const float PI = 3.14159265358979;

@@ -13,7 +13,6 @@ layout(location = 0) in vec2 texCoord;
 
 layout(location = 0) out vec4 fragColor;
 
-const int STEPS = 16;
 
 void main() {
     vec2 p = texCoord * 2.0 - 1.0;
@@ -28,16 +27,18 @@ void main() {
     float far = along(texelFetch(DepthSampler, pixel, 0).r) * length(ray);
     float reach = min(far, ShadeColor.w * 0.9);
     ray = normalize(ray);
-    // Nine offsets in a square of 3 x 3, which is what gets averaged.
-    ivec2 tile = ivec2(gl_FragCoord.xy) % 3;
-    float offset = (float((tile.x * 4 + tile.y * 3) % 9) + 0.5) / 9.0;
+    // Four offsets in a square of 2 x 2, which is what gets averaged.
+    ivec2 tile = ivec2(gl_FragCoord.xy) % 2;
+    float offset = (float(tile.x * 2 + (tile.x ^ tile.y)) + 0.5) / 4.0;
     float lit = 0.0;
-    for (int i = 0; i < STEPS && LightColor.w > 0.0; i++) {
-        vec3 place = sunPlace(ray * reach * (float(i) + offset) / float(STEPS));
+    // Only towards the sun is there anything to see.
+    float towards = max(dot(ray, Light.xyz), 0.0);
+    float phase = (0.45 * pow(towards, 5.0) + 0.45 * pow(towards, 20.0)) * LightColor.w;
+    int steps = phase > 0.002 ? int(clamp(reach * 0.12, 3.0, 11.0)) : 0;
+    for (int i = 0; i < steps; i++) {
+        vec3 place = sunPlace(ray * reach * (float(i) + offset) / float(steps));
         lit += step(textureLod(SunSampler, place.xy, 0.0).r, place.z);
     }
-    lit = 1.0 - exp(-lit / float(STEPS) * reach * 0.014);
-    float towards = max(dot(ray, Light.xyz), 0.0);
-    float phase = 0.05 + 0.50 * pow(towards, 4.0) + 0.45 * pow(towards, 20.0);
-    fragColor = vec4(lit * phase * LightColor.w, min(far, 60000.0) / 1000.0, 0.0, 1.0);
+    lit = 1.0 - exp(-lit / float(max(steps, 1)) * reach * 0.017);
+    fragColor = vec4(lit * phase, min(far, 60000.0) / 1000.0, 0.0, 1.0);
 }
