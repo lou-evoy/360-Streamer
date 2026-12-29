@@ -5,6 +5,7 @@
 // project_face.fsh with sun shadows and clouds, worked out once for each pixel of the picture.
 
 #include <streamer360:look.glsl>
+#include <streamer360:look_sky.glsl>
 #include <streamer360:look_clouds.glsl>
 
 uniform sampler2D InSampler;
@@ -16,6 +17,7 @@ uniform sampler2D RaysSampler;
 uniform sampler2D PastSampler;
 uniform sampler2D PastRaysSampler;
 uniform sampler2D WaveSampler;
+uniform sampler2D WeatherSampler;
 
 #include <streamer360:look_water.glsl>
 #include <streamer360:look_lava.glsl>
@@ -80,24 +82,24 @@ vec3 normalAt(ivec2 pixel, vec2 size, vec3 middle) {
     return dot(n, middle) > 0.0 ? -n : n;
 }
 
-// 1 in the light. Averages 3 x 3 points of the map, smoothly between them.
+// 1 in the light. Averages 5 x 5 points of the map, smoothly between them, so an edge glides from point to point.
 float sunlit(vec3 p) {
     vec3 place = sunPlace(p);
     vec2 size = vec2(textureSize(SunSampler, 0));
     vec2 at = place.xy * size - 0.5;
-    vec2 f = fract(at);
-    vec2 corner = (floor(at) + 1.0) / size; // Between the four in the middle of 4 x 4.
-    vec2 two = 1.0 / size;
+    vec2 first = floor(at);
+    vec2 f = at - first;
     vec4 z = vec4(place.z);
-    vec4 a = step(textureGather(SunSampler, corner - two), z);
-    vec4 b = step(textureGather(SunSampler, corner + vec2(two.x, -two.y)), z);
-    vec4 c = step(textureGather(SunSampler, corner + vec2(-two.x, two.y)), z);
-    vec4 d = step(textureGather(SunSampler, corner + two), z);
-    float row0 = a.w * (1.0 - f.x) + a.z + b.w + b.z * f.x;
-    float row1 = a.x * (1.0 - f.x) + a.y + b.x + b.y * f.x;
-    float row2 = c.w * (1.0 - f.x) + c.z + d.w + d.z * f.x;
-    float row3 = c.x * (1.0 - f.x) + c.y + d.x + d.y * f.x;
-    return (row0 * (1.0 - f.y) + row1 + row2 + row3 * f.y) / 9.0;
+    float sum = 0.0;
+    for (int y = 0; y < 3; y++) {
+        vec2 high = y == 0 ? vec2(1.0 - f.y, 1.0) : y == 1 ? vec2(1.0) : vec2(1.0, f.y);
+        for (int x = 0; x < 3; x++) {
+            vec2 wide = x == 0 ? vec2(1.0 - f.x, 1.0) : x == 1 ? vec2(1.0) : vec2(1.0, f.x);
+            vec4 lit = step(textureGather(SunSampler, (first + vec2(x, y) * 2.0 - 1.0) / size), z);
+            sum += dot(lit, vec4(wide.x * high.y, wide.y * high.y, wide.y * high.x, wide.x * high.x));
+        }
+    }
+    return sum / 25.0;
 }
 
 // Light through the clouds.
@@ -111,23 +113,18 @@ float cloudShade(vec3 p) {
 
 // The small picture of the rays, from its points at the same distance as this one.
 float rays(float far) {
-    vec2 at = texCoord * vec2(textureSize(RaysSampler, 0));
-    ivec2 middle = ivec2(at);
     ivec2 last = textureSize(RaysSampler, 0) - 1;
-    vec2 f = fract(at) - 0.5;
+    ivec2 corner = ivec2(floor(texCoord * vec2(last + 1) - 0.5));
     float sum = 0.0;
-    float weight = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            vec2 r = texelFetch(RaysSampler, clamp(middle + ivec2(x, y), ivec2(0), last), 0).rg;
-            if (r.g <= 0.0) { continue; }
-            float apart = abs(r.g - far) / (min(r.g, far) + 0.001);
-            float w = 1.0 / (0.01 + apart * apart * 8.0);
-            sum += r.r * w;
-            weight += w;
-        }
+    float weight = 1e-6;
+    for (int i = 0; i < 4; i++) {
+        vec2 r = texelFetch(RaysSampler, clamp(corner + ivec2(i & 1, i >> 1), ivec2(0), last), 0).rg;
+        float apart = abs(r.g - far) / (min(r.g, far) + 0.001);
+        float w = step(1e-6, r.g) / (0.01 + apart * apart * 8.0);
+        sum += r.r * w;
+        weight += w;
     }
-    return weight > 0.0 ? sum / weight : 0.0;
+    return sum / weight;
 }
 
 void main() {
@@ -188,7 +185,7 @@ void main() {
             float near = 1.0 - smoothstep(ShadeColor.w * 0.8, ShadeColor.w * 0.97, limit);
             if (lit > 0.0 && near > 0.0) {
                 float texel = 2.0 * ShadeColor.w / float(textureSize(SunSampler, 0).x);
-                lit *= mix(1.0, sunlit(surface + n * texel * 1.8 + Light.xyz * 0.03), near);
+                lit *= mix(1.0, sunlit(surface + n * texel * 2.8 + Light.xyz * 0.03), near);
             }
             lit *= cloudShade(surface);
             // Minecraft darkens sides whatever the sun does; those it shines on get that back.
@@ -205,40 +202,59 @@ void main() {
             shine = water(color, wave, surface, look, lit) * 0.4;
         }
     } else {
-        disc = smoothstep(0.93, 0.965, dot(normalize(ray), Light.xyz)) * smoothstep(0.80, 0.97, min(color.r, min(color.g, color.b)));
-        shine = disc * mix(0.35, 1.0, Depth.w) * step(0.0, Light.y);
-        // A deeper blue overhead.
-        float high = smoothstep(-0.05, 0.75, normalize(ray).y) * (1.0 - disc);
-        color *= mix(vec3(1.0), vec3(0.62, 0.78, 0.86), high * day);
-        // A low sun colours its side of the sky.
-        float side = 0.5 + 0.5 * dot(normalize(look.xz + 1e-5), normalize(Light.xz + 1e-5)) * (Depth.w * 2.0 - 1.0);
-        color = mix(color, Dusk.rgb, Dusk.w * 0.60 * side * side * exp(-max(look.y, 0.0) * 3.5) * (1.0 - disc));
+        if (Backdrop.w > 0.5) {
+            // Sun, moon and stars lie on one even colour; the sky takes its place.
+            vec3 body = (color - Backdrop.rgb) / max(1.0 - Backdrop.rgb, 0.1) * smoothstep(-0.02, 0.05, look.y);
+            body *= unpainted(look);
+            color = skyColor(look);
+            if (Horizon.w > 0.0) { body += stars(look) * Horizon.w * smoothstep(0.02, 0.35, look.y); }
+            color += body * (1.0 - color);
+        }
+        disc = smoothstep(0.93, 0.965, dot(look, Light.xyz)) * smoothstep(0.80, 0.97, min(color.r, min(color.g, color.b)));
+        shine = disc * mix(0.35, 0.9, Depth.w) * step(0.0, Light.y);
     }
 
-    float hidden = mist(look, min(limit, 700.0)) * (1.0 - disc);
-    vec3 air = Fog.rgb + LightColor.rgb * Light.w * (0.05 + 0.20 * Depth.w) * pow(towards, 6.0);
-    color = mix(color, min(air, vec3(1.0)), hidden);
-    shine *= 1.0 - hidden;
+    if (raw > 0.0) {
+        float hidden = mist(look, min(limit, 700.0));
+        vec3 air = Fog.rgb;
+        if (Backdrop.w > 0.5) {
+            // Where the world ends, nothing is left of it but the sky.
+            hidden = max(hidden, smoothstep(Zenith.w * 0.78, Zenith.w * 0.97, length(look.xz) * limit));
+            if (hidden > 0.002) { air = skyColor(look); }
+        }
+        color = mix(color, air, hidden);
+        shine *= 1.0 - hidden;
+    }
 
-    // Richer colours, and what is too bright eases into white.
+    // Richer colours, bark and leaves in the shade kept from going black, and what is too bright eases into white.
     float grey = dot(color, vec3(0.3, 0.59, 0.11));
-    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day), 0.0);
+    float wet = clamp(Backdrop.w - 1.0, 0.0, 1.0);
+    if (raw > 0.0) { color *= 1.0 + (0.60 * day + 0.50 * wet) * exp(-grey * mix(11.0, 5.0, wet)); }
+    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day - 0.35 * wet * (1.0 - smoothstep(0.12, 0.40, grey))), 0.0);
     color = mix(color, color * color * (3.0 - 2.0 * min(color, 1.0)), 0.14 * day);
-    color = mix(color, 0.8 + 0.2 * (1.0 - exp((0.8 - color) * 5.0)), step(0.8, color));
+    if (raw > 0.0) { color = mix(color, 0.8 + 0.2 * (1.0 - exp((0.8 - color) * 5.0)), step(0.8, color)); }
 
-    if (Clouds.w > 0.0) {
+    vec2 slab = cloudSlab(look);
+    if (Clouds.w > 0.0 && limit > slab.x) {
         vec2 half1 = 0.5 / vec2(textureSize(CloudsSampler, 0));
         vec4 cloud = 0.25 * (textureLod(CloudsSampler, texCoord - half1, 0.0) + textureLod(CloudsSampler, texCoord + half1, 0.0)
             + textureLod(CloudsSampler, texCoord + vec2(half1.x, -half1.y), 0.0)
             + textureLod(CloudsSampler, texCoord + vec2(-half1.x, half1.y), 0.0));
-        vec2 slab = cloudSlab(look);
         cloud *= raw > 0.0 ? clamp((limit - slab.x) / 40.0, 0.0, 1.0) : 1.0;
         color = color * (1.0 - cloud.a) + cloud.rgb;
         shine *= 1.0 - cloud.a;
     }
-    if (Light.w > 0.0) {
-        vec3 beams = min(LightColor.rgb * 0.8 * rays(limit / 1000.0), 1.0);
+    if (Light.w > 0.0 && towards > 0.3) {
+        vec3 beams = min(LightColor.rgb * (raw > 0.0 ? 0.8 : 0.4) * rays(limit / 1000.0), 1.0);
         color = 1.0 - (1.0 - min(color, 1.0)) * (1.0 - beams);
     }
-    fragColor = vec4(clamp(color, 0.0, 1.0) * cover, shine * cover);
+    // Rain and snow, nearer than all of that. A single point stands for dry weather.
+    if (textureSize(WeatherSampler, 0).x > 1) {
+        vec4 wet = textureLod(WeatherSampler, placeOf(d), 0.0);
+        color = color * (1.0 - wet.a) + wet.rgb;
+        shine *= 1.0 - wet.a;
+    }
+    // Rounded up or down by chance, so that smooth colours show no steps.
+    color = floor(clamp(color, 0.0, 1.0) * 255.0 + grain(gl_FragCoord.xy)) / 255.0;
+    fragColor = vec4(color * cover, shine * cover);
 }

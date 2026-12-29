@@ -21,6 +21,8 @@ import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.state.GameRenderState;
 import net.minecraft.util.profiling.Profiler;
+import net.minecraft.client.renderer.WeatherEffectRenderer;
+import net.minecraft.client.renderer.state.level.WeatherRenderState;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
@@ -53,6 +55,8 @@ public final class Capture {
 	private final Projector projector = new Projector();
 	private final Look look = new Look();
 	private boolean lookedLast;
+	private static @Nullable Look faceLook;
+	private static @Nullable RenderTarget faceTarget;
 	private final Map<Long, RenderTarget> faceTargets = new HashMap<>();
 	private @Nullable RenderTarget picture;
 	private @Nullable RenderTarget traced;
@@ -77,6 +81,11 @@ public final class Capture {
 	/** Whether this is the frame's first level render, the one that also draws what the other faces share. */
 	public static boolean firstRender() {
 		return firstRender;
+	}
+
+	/** Rain and snow for the view being drawn, when the look puts them over its own mist and clouds. */
+	public static void drawWeather(WeatherEffectRenderer renderer, WeatherRenderState state) {
+		if (faceLook != null && faceTarget != null) faceLook.drawWeather(renderer, state, faceTarget);
 	}
 
 	public static boolean drawingHand() {
@@ -312,7 +321,10 @@ public final class Capture {
 				faceFrustum.prepare(camera.pos.x, camera.pos.y, camera.pos.z);
 				target(renderer, target);
 				globals(renderer, state, target, filterTextures);
+				faceLook = looking ? look : null;
+				faceTarget = target;
 				game.run();
+				faceLook = null;
 				target(renderer, window);
 				StageTimes.mark(current.index() == Face.TOP ? "top" : "sides");
 				if (looking) {
@@ -338,6 +350,8 @@ public final class Capture {
 			}
 		} finally {
 			face = null;
+			faceLook = null;
+			faceTarget = null;
 			faceFrustum = null;
 			firstRender = lastRender = true;
 			target(renderer, window);

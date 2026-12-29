@@ -45,7 +45,7 @@ vec2 pastPlace(vec3 w) {
 // level: the way a still surface would mirror. What is met is looked for along that, so whether anything is does not change
 // with every wave. rough: how far waves too small to see spread what they mirror, up and down more than sideways.
 vec3 mirrored(vec3 from, vec3 level, vec3 ray, float rough) {
-    if (Past.z < 0.5) { return Fog.rgb; }
+    if (Past.z < 0.5) { return Backdrop.w > 0.5 ? skyColor(ray) : Fog.rgb; }
     from += vec3(PastX.w, PastY.w, PastZ.w);
     vec3 towards = ray;
     bool sky = true;
@@ -108,8 +108,12 @@ float water(inout vec3 color, vec3 wave, vec3 surface, vec3 look, float lit) {
     // Of waves too small to see, the sides that lean this way show most.
     bounce.y = abs(bounce.y) + 0.005 + 0.5 * rough * (1.0 - smoothstep(0.0, 2.5 * rough + 0.01, -look.y));
     bounce = normalize(bounce);
-    // Moonlight has less blue in it than the game gives it, which shows on something blue already.
-    color = mix(color, dot(color, vec3(0.3, 0.59, 0.11)) * vec3(0.80, 1.05, 1.20), 0.6 * (1.0 - Depth.w));
+    // What lights it from above colours it, most of all at night, when the game's own light is a strong blue.
+    if (Backdrop.w > 0.5) {
+        const vec3 GREY = vec3(0.3, 0.59, 0.11);
+        vec3 above = skyColor(vec3(0.0, 1.0, 0.0)) + 0.01;
+        color = mix(color, above * (dot(color, GREY) / dot(above, GREY)), mix(0.7, 0.2, Depth.w));
+    }
     color = mix(color, mirrored(surface, normalize(vec3(look.x, abs(look.y) + 0.01, look.z)), bounce, rough) * vec3(0.84, 0.93, 1.02), back * 0.9);
     // How far the slope here is from the one that would mirror the sun.
     vec3 between = normalize(Light.xyz - look);
