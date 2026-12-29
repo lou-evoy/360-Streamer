@@ -78,24 +78,24 @@ vec3 normalAt(ivec2 pixel, vec2 size, vec3 middle) {
     return dot(n, middle) > 0.0 ? -n : n;
 }
 
-// 1 in the light. Averages 3 x 3 points of the map, smoothly between them.
+// 1 in the light. Averages 5 x 5 points of the map, smoothly between them, so an edge glides from point to point.
 float sunlit(vec3 p) {
     vec3 place = sunPlace(p);
     vec2 size = vec2(textureSize(SunSampler, 0));
     vec2 at = place.xy * size - 0.5;
-    vec2 f = fract(at);
-    vec2 corner = (floor(at) + 1.0) / size; // Between the four in the middle of 4 x 4.
-    vec2 two = 1.0 / size;
+    vec2 first = floor(at);
+    vec2 f = at - first;
     vec4 z = vec4(place.z);
-    vec4 a = step(textureGather(SunSampler, corner - two), z);
-    vec4 b = step(textureGather(SunSampler, corner + vec2(two.x, -two.y)), z);
-    vec4 c = step(textureGather(SunSampler, corner + vec2(-two.x, two.y)), z);
-    vec4 d = step(textureGather(SunSampler, corner + two), z);
-    float row0 = a.w * (1.0 - f.x) + a.z + b.w + b.z * f.x;
-    float row1 = a.x * (1.0 - f.x) + a.y + b.x + b.y * f.x;
-    float row2 = c.w * (1.0 - f.x) + c.z + d.w + d.z * f.x;
-    float row3 = c.x * (1.0 - f.x) + c.y + d.x + d.y * f.x;
-    return (row0 * (1.0 - f.y) + row1 + row2 + row3 * f.y) / 9.0;
+    float sum = 0.0;
+    for (int y = 0; y < 3; y++) {
+        vec2 high = y == 0 ? vec2(1.0 - f.y, 1.0) : y == 1 ? vec2(1.0) : vec2(1.0, f.y);
+        for (int x = 0; x < 3; x++) {
+            vec2 wide = x == 0 ? vec2(1.0 - f.x, 1.0) : x == 1 ? vec2(1.0) : vec2(1.0, f.x);
+            vec4 lit = step(textureGather(SunSampler, (first + vec2(x, y) * 2.0 - 1.0) / size), z);
+            sum += dot(lit, vec4(wide.x * high.y, wide.y * high.y, wide.y * high.x, wide.x * high.x));
+        }
+    }
+    return sum / 25.0;
 }
 
 // Light through the clouds.
@@ -177,7 +177,7 @@ void main() {
             float near = 1.0 - smoothstep(ShadeColor.w * 0.8, ShadeColor.w * 0.97, limit);
             if (lit > 0.0 && near > 0.0) {
                 float texel = 2.0 * ShadeColor.w / float(textureSize(SunSampler, 0).x);
-                lit *= mix(1.0, sunlit(surface + n * texel * 1.8 + Light.xyz * 0.03), near);
+                lit *= mix(1.0, sunlit(surface + n * texel * 2.8 + Light.xyz * 0.03), near);
             }
             lit *= cloudShade(surface);
             // Minecraft darkens sides whatever the sun does; those it shines on get that back.

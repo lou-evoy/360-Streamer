@@ -53,9 +53,16 @@ public final class Look {
 	/** Blocks from the camera to the edge of the sun map, and how deep it reaches either way. */
 	private static final float REACH = 112;
 	private static final float DEEP = 320;
-	private static final int MAP_SIZE = 3072;
-	private static final double FAR_MOVE = 2;
-	private static final long OLD_NANOS = 150_000_000L;
+	private static final int MAP_SIZE = 4096;
+	/** The map is drawn again after so many blocks, or so much time for what moves in the world. */
+	private static final double FAR_MOVE = 3;
+	private static final long OLD_NANOS = 30_000_000L;
+	/**
+	 * The sun turns all the time. If the map turned with it, every shadow's edge would fall on other points of it in each
+	 * frame and flicker, so it turns in small steps, around a place near the camera that stays for as long as possible.
+	 */
+	private static final double SUN_STEP = Math.toRadians(0.05);
+	private static final int ANCHOR = 64;
 	/** How far the path of the sun leans to the south, in degrees. */
 	public static final float LEAN = 35;
 	private static final float SOUTH = (float) Math.sin(Math.toRadians(LEAN));
@@ -144,7 +151,9 @@ public final class Look {
 	private @Nullable RenderTarget clouds;
 	private int cloudCells;
 	private float day;
-	private boolean drewLast;
+	private double sunAngle;
+	private double drawnAngle;
+	private Vec3 anchor = Vec3.ZERO;
 	private long drawnAt;
 	private @Nullable Object level;
 	private Vec3 drawnFrom = Vec3.ZERO;
@@ -193,9 +202,8 @@ public final class Look {
 		lighting = light.w > 0;
 		if (!lighting) return null;
 		Object world = Minecraft.getInstance().level;
-		boolean keep = sunMap != null && drewLast && world == level && System.nanoTime() - drawnAt < OLD_NANOS
+		boolean keep = sunMap != null && world == level && sunAngle == drawnAngle && System.nanoTime() - drawnAt < OLD_NANOS
 			&& camera.distanceToSqr(drawnFrom) < FAR_MOVE * FAR_MOVE;
-		drewLast = !keep;
 		if (keep) {
 			Vec3 moved = camera.subtract(drawnFrom);
 			toMap.set(drawnWith).translate((float) moved.x, (float) moved.y, (float) moved.z);
@@ -205,13 +213,18 @@ public final class Look {
 		level = world;
 		drawnAt = System.nanoTime();
 		drawnFrom = camera;
+		drawnAngle = sunAngle;
+		if (camera.distanceToSqr(anchor) > ANCHOR * ANCHOR) {
+			anchor = new Vec3(Math.rint(camera.x / ANCHOR) * ANCHOR, Math.rint(camera.y / ANCHOR) * ANCHOR, Math.rint(camera.z / ANCHOR) * ANCHOR);
+		}
 
 		Vector3f travel = new Vector3f(light.x, light.y, light.z).negate();
 		Matrix4f view = new Matrix4f().setLookAlong(travel, new Vector3f(0, 0, 1));
 		// Moved by whole points of the map only, or every edge would crawl as the camera moves.
 		double point = 2.0 * REACH / MAP_SIZE;
-		double x = view.m00() * camera.x + view.m10() * camera.y + view.m20() * camera.z;
-		double y = view.m01() * camera.x + view.m11() * camera.y + view.m21() * camera.z;
+		Vec3 off = camera.subtract(anchor);
+		double x = view.m00() * off.x + view.m10() * off.y + view.m20() * off.z;
+		double y = view.m01() * off.x + view.m11() * off.y + view.m21() * off.z;
 		float dx = (float) (x - Math.floor(x / point) * point);
 		float dy = (float) (y - Math.floor(y / point) * point);
 		boolean zeroToOne = RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
@@ -238,7 +251,8 @@ public final class Look {
 		if (sky.skybox != DimensionType.Skybox.OVERWORLD) return;
 		// SkyRenderer turns the sun up from the east by this angle.
 		boolean day = Math.cos(sky.sunAngle) > -0.02;
-		float angle = day ? sky.sunAngle : sky.moonAngle;
+		sunAngle = Math.rint((day ? sky.sunAngle : sky.moonAngle) / SUN_STEP) * SUN_STEP;
+		float angle = (float) sunAngle;
 		float height = (float) Math.cos(angle) * UP;
 		this.day = day ? 1 : 0;
 		float strength = smooth(0.0F, 0.12F, height) * (0.15F + 0.85F * sky.rainBrightness);
