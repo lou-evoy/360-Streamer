@@ -16,7 +16,8 @@
     "SectionBufferBuilderMixin",
     "ShaderManagerMixin",
     "SingleQuadParticleMixin",
-    "SkyRendererMixin"
+    "SkyRendererMixin",
+    "WeatherEffectRendererMixin"
   ],
   "injectors": { "defaultRequire": 1 }
 }

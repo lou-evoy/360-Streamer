@@ -95,6 +95,13 @@ public final class IrisTest implements FabricClientGameTest {
 					context.waitTicks(30);
 					continue;
 				}
+				if (time.equals("still")) { // Frame after frame from the same place: only what flickers changes.
+					for (int i = 0; i < 24; i++) {
+						context.waitTicks(2);
+						picture(context, which + "-still" + where + "-" + (char) ('a' + i));
+					}
+					continue;
+				}
 				if (time.equals("moving")) { // One step after the picture before, so that what is kept from it would show.
 					context.runOnClient(minecraft -> {
 						var player = minecraft.player;
