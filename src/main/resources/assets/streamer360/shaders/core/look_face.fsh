@@ -228,8 +228,9 @@ void main() {
 
     // Richer colours, bark and leaves in the shade kept from going black, and what is too bright eases into white.
     float grey = dot(color, vec3(0.3, 0.59, 0.11));
-    if (raw > 0.0) { color *= 1.0 + 0.60 * day * exp(-grey * 11.0); }
-    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day - 0.35 * clamp(Backdrop.w - 1.0, 0.0, 1.0)), 0.0);
+    float wet = clamp(Backdrop.w - 1.0, 0.0, 1.0);
+    if (raw > 0.0) { color *= 1.0 + (0.60 * day + 0.50 * wet) * exp(-grey * mix(11.0, 5.0, wet)); }
+    color = max(mix(vec3(grey), color, 1.0 + 0.06 * day - 0.35 * wet * (1.0 - smoothstep(0.12, 0.40, grey))), 0.0);
     color = mix(color, color * color * (3.0 - 2.0 * min(color, 1.0)), 0.14 * day);
     if (raw > 0.0) { color = mix(color, 0.8 + 0.2 * (1.0 - exp((0.8 - color) * 5.0)), step(0.8, color)); }
 

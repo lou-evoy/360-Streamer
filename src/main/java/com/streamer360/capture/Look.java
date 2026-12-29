@@ -326,7 +326,7 @@ public final class Look {
 		float low = 1 - smooth(0.1F, 0.55F, height);
 		if (day) {
 			lightColor.set(1.34F + 0.10F * low, 1.27F - 0.12F * low, 1.14F - 0.34F * low, strength * sky.rainBrightness);
-			shadeColor.set(0.72F, 0.76F, 0.83F, REACH);
+			shadeColor.set(0.74F, 0.76F, 0.81F, REACH);
 		} else {
 			lightColor.set(1.10F, 1.20F, 1.38F, 0.16F * strength);
 			shadeColor.set(0.82F, 0.89F, 1.04F, REACH);
@@ -367,8 +367,8 @@ public final class Look {
 			.lerp(new Vector3f(0.19F, 0.23F, 0.41F), dusk.w * 0.6F);
 		Vector3f low = new Vector3f(0.092F, 0.136F, 0.215F).lerp(new Vector3f(hue).lerp(new Vector3f(1), 0.58F)
 			.mul(0.92F, 0.96F, 0.91F), day).lerp(new Vector3f(0.55F, 0.47F, 0.52F), dusk.w * 0.45F);
-		high.lerp(new Vector3f(0.068F, 0.086F, 0.108F).lerp(new Vector3f(0.40F, 0.48F, 0.54F), day), 1 - dry);
-		low.lerp(new Vector3f(0.092F, 0.116F, 0.146F).lerp(new Vector3f(0.53F, 0.61F, 0.66F), day), 1 - dry);
+		high.lerp(new Vector3f(0.10F, 0.12F, 0.15F).lerp(new Vector3f(0.43F, 0.48F, 0.53F), day), 1 - dry);
+		low.lerp(new Vector3f(0.135F, 0.16F, 0.195F).lerp(new Vector3f(0.57F, 0.61F, 0.65F), day), 1 - dry);
 		float storm = 1 - 0.45F * level.getThunderLevel(1);
 		zenith.set(high.mul(storm), Minecraft.getInstance().options.getEffectiveRenderDistance() * 16);
 		horizon.set(low.mul(storm), (1 - smooth(-0.22F, 0.02F, height)) * dry);

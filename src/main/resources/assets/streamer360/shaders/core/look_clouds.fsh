@@ -45,6 +45,7 @@ void main() {
     float strength = sunny ? max(Light.w * Depth.w, Dusk.w) : Light.w * smoothstep(-0.20, -0.32, Sun.y);
     float towards = max(dot(ray, light), 0.0);
     float night = Horizon.w;
+    float wet = clamp(Backdrop.w - 1.0, 0.0, 1.0);
     // What the sun sends through, and what comes from the sky: more on top than below.
     vec3 bright = mix(CloudColor.rgb * vec3(1.0, 0.985, 0.96), vec3(1.0, 0.68, 0.40), Dusk.w * 0.9) + vec3(0.09, 0.13, 0.19) * night;
     vec3 top = mix(CloudColor.rgb * vec3(0.78, 0.83, 0.92), vec3(0.72, 0.50, 0.48), Dusk.w * 0.85) + vec3(0.02, 0.05, 0.07) * night;
@@ -75,6 +76,10 @@ void main() {
         float high = clamp((at.y - Clouds.z) / CLOUD_HEIGHT, 0.0, 1.0);
         vec3 c = mix(mix(under, top, high), bright, lit);
         c += bright * lining * direct * strength;
+        if (wet > 0.0) { // One cover from edge to edge, darker where a cloud was.
+            float edge = textureLod(CloudSampler, (Clouds.xy + at.xz) / CloudColor.w, 0.0).r;
+            c *= 1.0 + wet * (0.20 * smoothstep(-25.0, 45.0, edge) - 0.08);
+        }
         sum += c * a * through;
         where += t * a * through;
         through *= 1.0 - a;
