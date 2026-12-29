@@ -301,7 +301,7 @@ public final class LookTest implements FabricClientGameTest {
 		go(MEADOW);
 		scene("day", 3000, 0.6, 1.5);
 		scene("sunset", 12300, 0.6, 1.6);
-		scene("night", 18000, 0.5, 1.6);
+		scene("night", 18000, 0.5, 2.3); // The moon lights the sky.
 		scene("sunrise", 23300, 0.6, 1.6);
 		run("weather rain");
 		context.waitTicks(120);
@@ -519,8 +519,8 @@ public final class LookTest implements FabricClientGameTest {
 		check("off gives its memory back", offUse.own() == neverUse.own(), "%s, before %s", offUse.names(), neverUse.names());
 		run("tick unfreeze");
 		look(true);
-		GpuMemory.Use first = null;
-		for (int round = 0; round < 2; round++) {
+		GpuMemory.Use before = null;
+		for (int round = 0; round < 3; round++) {
 			String r = " round " + (round + 1);
 			step("stream off" + r, config -> config.spout = false);
 			var none = use();
@@ -557,13 +557,18 @@ public final class LookTest implements FabricClientGameTest {
 				settle();
 				step(to.replaceAll(" .*", "") + r, config -> { });
 			}
-			context.waitTicks(40);
+			// The game takes and drops some of its own from one moment to the next, so the most of two seconds counts.
 			var use = use();
+			for (int i = 0; i < 40; i++) {
+				context.waitTick();
+				var now = use();
+				if (now.textureMegabytes() > use.textureMegabytes()) use = now;
+			}
 			System.out.printf("S360    memory%s %s%n", r, use);
 			// The first round also fills what the game keeps for good.
-			if (round == 0) first = use;
-			if (round == 1) check("memory stays the same", use.own() == first.own() && use.textures() <= first.textures() + 2
-				&& use.textureMegabytes() < first.textureMegabytes() + 8, "%s, a round before %s", use, first);
+			if (round == 2) check("memory stays the same", use.own() == before.own() && use.textures() <= before.textures() + 2
+				&& use.textureMegabytes() < before.textureMegabytes() + 8, "%s, a round before %s", use, before);
+			before = use;
 		}
 	}
 

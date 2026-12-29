@@ -1,6 +1,7 @@
 package com.streamer360.capture;
 
 import java.util.List;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.state.GameRenderState;
@@ -8,7 +9,10 @@ import net.minecraft.client.renderer.state.level.BlockBreakingRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.state.level.PlayerRenderState;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.material.FogType;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
@@ -31,6 +35,7 @@ final class SceneState {
 	private final Quaternionf orientation;
 	private final boolean panoramic;
 	private final boolean living;
+	private final boolean skyBlocked;
 	private final boolean outlines;
 	private final boolean bobView;
 	private final float portal;
@@ -57,6 +62,7 @@ final class SceneState {
 		orientation = new Quaternionf(camera.orientation);
 		panoramic = camera.isPanoramicMode;
 		living = camera.entityRenderState.isLiving;
+		skyBlocked = camera.entityRenderState.doesMobEffectBlockSky;
 		outlines = level.shouldShowEntityOutlines;
 		bobView = state.optionsRenderState.bobView;
 		portal = player.portalEffectIntensity;
@@ -98,6 +104,9 @@ final class SceneState {
 	void hidePlayerEffects() {
 		camera.isPanoramicMode = true;
 		camera.entityRenderState.isLiving = false;
+		// Sodium leaves the sky out under water. What is far away fades into the picture of it all the same, and that
+		// would be an old one, of another view.
+		if (skyBlocked && camera.fogType == FogType.WATER && !blinded()) camera.entityRenderState.doesMobEffectBlockSky = false;
 		// The outline's buffer has the window's size and cannot be drawn next to a view of another size.
 		level.shouldShowEntityOutlines = false;
 		state.optionsRenderState.bobView = false;
@@ -108,6 +117,11 @@ final class SceneState {
 		player.blockOverlay = null;
 		player.waterOverlay = null;
 		player.itemActivation = null;
+	}
+
+	private static boolean blinded() {
+		return Minecraft.getInstance().getCameraEntity() instanceof LivingEntity entity
+			&& (entity.hasEffect(MobEffects.BLINDNESS) || entity.hasEffect(MobEffects.DARKNESS));
 	}
 
 	/** For a look that draws its own. */
@@ -127,6 +141,7 @@ final class SceneState {
 		camera.orientation.set(orientation);
 		camera.isPanoramicMode = panoramic;
 		camera.entityRenderState.isLiving = living;
+		camera.entityRenderState.doesMobEffectBlockSky = skyBlocked;
 		level.shouldShowEntityOutlines = outlines;
 		state.optionsRenderState.bobView = bobView;
 		player.portalEffectIntensity = portal;

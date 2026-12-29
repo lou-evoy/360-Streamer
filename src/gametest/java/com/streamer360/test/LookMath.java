@@ -121,7 +121,7 @@ final class LookMath {
 				if (Math.hypot(x - size / 2.0, y - size / 2.0) > radius) continue;
 				boolean all = true;
 				for (int v = -24; v <= 24 && all; v += 24) {
-					for (int u = -24; u <= 24 && all; u += 24) all = s.colour(0, x + u, y + v, 2) - s.colour(0, x + u, y + v, 0) < 60;
+					for (int u = -24; u <= 24 && all; u += 24) all = s.colour(0, x + u, y + v, 2) - s.colour(0, x + u, y + v, 0) < 45;
 				}
 				result[y * size + x] = all;
 			}

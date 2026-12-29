@@ -56,6 +56,7 @@ void main() {
         float cover = Step.z > 0.5 ? clamp((1.0 - length(texCoord * 2.0 - 1.0)) * Target.x * 0.5 + 0.5, 0.0, 1.0) : 1.0;
         if (cover <= 0.0) { discard; }
         float grain = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)) + 0.37));
-        fragColor = vec4(floor(clamp(take(texCoord), 0.0, 1.0) * 255.0 + grain) / 255.0 * cover, 1.0);
+        vec3 glow = 1.0 - exp(-take(texCoord)); // Added to the picture, so it eases off by itself.
+        fragColor = vec4(floor(clamp(glow, 0.0, 1.0) * 255.0 + grain) / 255.0 * cover, 1.0);
     }
 }

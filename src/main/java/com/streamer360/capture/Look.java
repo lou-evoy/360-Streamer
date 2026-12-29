@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.WeatherEffectRenderer;
@@ -68,6 +69,8 @@ public final class Look {
 	 * towards the sun: what is near that plane stays where it is, and shadows glide by the point as the sun moves.
 	 */
 	private static final int PLANES = 64;
+	private static final float SKEW = (float) Math.sin(Math.toRadians(14));
+	private static final float STRAIGHT = (float) Math.cos(Math.toRadians(14));
 	/** How far the path of the sun leans to the south, in degrees. */
 	public static final float LEAN = 35;
 	private static final float SOUTH = (float) Math.sin(Math.toRadians(LEAN));
@@ -94,9 +97,9 @@ public final class Look {
 	private static final RenderPipeline GLOW = pipeline("look_glow", "S360Glow", ColorTargetState.DEFAULT, "InSampler");
 	private static final RenderPipeline GLOW_ADD = pipeline("look_glow", "S360Glow",
 		new ColorTargetState(BlendFunction.ADDITIVE), "InSampler");
-	/** Light over light never gets brighter than white. The alpha, where the glow began, becomes solid again. */
+	/** Around what shines, not over it, or a lamp would lose its pattern: the alpha says how much it does, then becomes solid again. */
 	private static final RenderPipeline GLOW_OVER = pipeline("look_glow", "S360Glow",
-		new ColorTargetState(new BlendFunction(BlendFactor.ONE, BlendFactor.ONE_MINUS_SRC_COLOR, BlendFactor.ONE, BlendFactor.ZERO)),
+		new ColorTargetState(new BlendFunction(BlendFactor.ONE_MINUS_DST_ALPHA, BlendFactor.ONE, BlendFactor.ONE, BlendFactor.ZERO)),
 		"InSampler");
 
 	private static int made;
@@ -278,7 +281,9 @@ public final class Look {
 			: Math.abs(light.x) >= Math.abs(light.z) ? 0 : 2;
 		Vector3f travel = new Vector3f();
 		travel.setComponent(axis, -Math.signum(light.get(axis)));
-		Matrix4f view = new Matrix4f().setLookAlong(travel, axis == 1 ? new Vector3f(0, 0, 1) : new Vector3f(0, 1, 0));
+		// Turned, or the edges of blocks would lie along the map's rows and move by whole ones at a time.
+		Vector3f up = axis == 1 ? new Vector3f(SKEW, 0, STRAIGHT) : axis == 0 ? new Vector3f(0, STRAIGHT, SKEW) : new Vector3f(SKEW, STRAIGHT, 0);
+		Matrix4f view = new Matrix4f().setLookAlong(travel, up);
 		Vector3f slant = view.transformDirection(new Vector3f(light.x, light.y, light.z));
 		double away = view.m02() * camera.x + view.m12() * camera.y + view.m22() * camera.z;
 		if (axis != planeAxis || Math.abs(away - plane) > PLANES) {
@@ -302,7 +307,6 @@ public final class Look {
 			.mul(projection).mul(view);
 		toMap.set(drawnWith);
 		Vector3f right = new Vector3f(view.m00(), view.m10(), view.m20());
-		Vector3f up = new Vector3f(view.m01(), view.m11(), view.m21());
 		return new SunView(new Face(Face.SUN, right, up, travel, MAP_SIZE, MAP_SIZE, -1, 1, -1, 1), view, projection, culling);
 	}
 
@@ -331,7 +335,7 @@ public final class Look {
 			shadeColor.set(0.74F, 0.76F, 0.81F, REACH);
 		} else {
 			lightColor.set(1.10F, 1.20F, 1.38F, 0.16F * strength);
-			shadeColor.set(0.82F, 0.89F, 1.04F, REACH);
+			shadeColor.set(0.73F, 0.92F, 0.98F, REACH);
 		}
 	}
 
@@ -405,7 +409,7 @@ public final class Look {
 				mix(cloudColor.z, horizon.z * 1.03F, wet), cloudColor.w);
 		}
 		cloudPlace.set(0, 0, 0, 0);
-		if ((argb >>> 24) == 0 || cloudCells == 0) return;
+		if ((argb >>> 24) == 0 || cloudCells == 0 || Minecraft.getInstance().options.getCloudStatus() == CloudStatus.OFF) return;
 		// Where CloudRenderer has them.
 		Vec3 camera = state.cameraRenderState.pos;
 		double drift = (state.gameTime % (cloudCells * 400L) + (double) state.worldPartialTicks) * 0.03;
@@ -416,6 +420,9 @@ public final class Look {
 		z -= Math.floor(z / around) * around;
 		cloudPlace.set((float) x, (float) z, (float) (state.cloudHeight - camera.y), (argb >>> 24) / 255F * 1.25F);
 		cloudPlace.w = Math.min(1, cloudPlace.w);
+		// A room as high as the clouds has none in it.
+		float above = (float) (camera.y - state.cloudHeight);
+		cloudPlace.w *= mix(1, open, smooth(-6, 0, above) * (1 - smooth(20, 26, above)));
 	}
 
 	/** The game's own cloud pattern, as the distance to the clouds' edges: more than 0 outside, less inside. */

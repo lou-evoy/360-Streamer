@@ -82,7 +82,7 @@ vec3 normalAt(ivec2 pixel, vec2 size, vec3 middle) {
     return dot(n, middle) > 0.0 ? -n : n;
 }
 
-// 1 in the light. Averages 5 x 5 points of the map, smoothly between them, so an edge glides from point to point.
+// 1 in the light. Averages 7 x 7 points of the map, smoothly between them, so an edge glides from point to point.
 float sunlit(vec3 p) {
     vec3 place = sunPlace(p);
     vec2 size = vec2(textureSize(SunSampler, 0));
@@ -91,15 +91,15 @@ float sunlit(vec3 p) {
     vec2 f = at - first;
     vec4 z = vec4(place.z);
     float sum = 0.0;
-    for (int y = 0; y < 3; y++) {
-        vec2 high = y == 0 ? vec2(1.0 - f.y, 1.0) : y == 1 ? vec2(1.0) : vec2(1.0, f.y);
-        for (int x = 0; x < 3; x++) {
-            vec2 wide = x == 0 ? vec2(1.0 - f.x, 1.0) : x == 1 ? vec2(1.0) : vec2(1.0, f.x);
-            vec4 lit = step(textureGather(SunSampler, (first + vec2(x, y) * 2.0 - 1.0) / size), z);
+    for (int y = 0; y < 4; y++) {
+        vec2 high = y == 0 ? vec2(1.0 - f.y, 1.0) : y < 3 ? vec2(1.0) : vec2(1.0, f.y);
+        for (int x = 0; x < 4; x++) {
+            vec2 wide = x == 0 ? vec2(1.0 - f.x, 1.0) : x < 3 ? vec2(1.0) : vec2(1.0, f.x);
+            vec4 lit = step(textureGather(SunSampler, (first + vec2(x, y) * 2.0 - 2.0) / size), z);
             sum += dot(lit, vec4(wide.x * high.y, wide.y * high.y, wide.y * high.x, wide.x * high.x));
         }
     }
-    return sum / 25.0;
+    return sum / 49.0;
 }
 
 // Light through the clouds.
@@ -185,7 +185,7 @@ void main() {
             float near = 1.0 - smoothstep(ShadeColor.w * 0.8, ShadeColor.w * 0.97, limit);
             if (lit > 0.0 && near > 0.0) {
                 float texel = 2.0 * ShadeColor.w / float(textureSize(SunSampler, 0).x);
-                lit *= mix(1.0, sunlit(surface + n * texel * 2.8 + Light.xyz * 0.03), near);
+                lit *= mix(1.0, sunlit(surface + n * texel * 3.6 + Light.xyz * 0.03), near);
             }
             lit *= cloudShade(surface);
             // Minecraft darkens sides whatever the sun does; those it shines on get that back.
@@ -204,11 +204,14 @@ void main() {
     } else {
         if (Backdrop.w > 0.5) {
             // Sun, moon and stars lie on one even colour; the sky takes its place.
-            vec3 body = (color - Backdrop.rgb) / max(1.0 - Backdrop.rgb, 0.1) * smoothstep(-0.02, 0.05, look.y);
+            vec3 body = max(color - Backdrop.rgb, 0.0) / max(1.0 - Backdrop.rgb, 0.1) * smoothstep(-0.02, 0.05, look.y);
+            // Darker than that colour are the edges of leaves, as far as they reach into this pixel.
+            vec3 edge = (color + 0.05) / (Backdrop.rgb + 0.05);
             body *= unpainted(look);
             color = skyColor(look);
             if (Horizon.w > 0.0) { body += stars(look) * Horizon.w * smoothstep(0.02, 0.35, look.y); }
             color += body * (1.0 - color);
+            color *= clamp(min(edge.r, min(edge.g, edge.b)), 0.0, 1.0);
         }
         disc = smoothstep(0.93, 0.965, dot(look, Light.xyz)) * smoothstep(0.80, 0.97, min(color.r, min(color.g, color.b)));
         shine = disc * mix(0.35, 0.9, Depth.w) * step(0.0, Light.y);
@@ -253,7 +256,7 @@ void main() {
         vec4 wet = textureLod(WeatherSampler, placeOf(d), 0.0);
         // Drops take their colour from what is around them more than from their own blue.
         float pale = dot(wet.rgb, vec3(0.3, 0.45, 0.25));
-        color = color * (1.0 - wet.a) + mix(vec3(pale) * vec3(1.45, 1.55, 1.70), wet.rgb, 0.2);
+        color = color * (1.0 - wet.a) + mix(vec3(pale) * vec3(1.95, 2.05, 2.20), wet.rgb, 0.15);
         shine *= 1.0 - wet.a;
     }
     // Rounded up or down by chance, so that smooth colours show no steps.

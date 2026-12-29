@@ -3,8 +3,10 @@ package com.streamer360.mixin;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.streamer360.Streamer360;
 import com.streamer360.capture.Capture;
+import com.streamer360.compat.IrisCompat;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.world.level.material.FogType;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,5 +21,11 @@ public abstract class CameraMixin {
 		Frustum all = new Frustum(new Matrix4f(), new Matrix4f().scaling(1.0E-5F));
 		all.prepare(frustum.getCamX(), frustum.getCamY(), frustum.getCamZ());
 		return all;
+	}
+
+	/** Without a shader pack Iris asks this to leave out the sky under water, and with it the clearing of its picture. */
+	@ModifyReturnValue(method = "getFogType", at = @At("RETURN"))
+	private FogType s360$skyUnderWater(FogType type) {
+		return type == FogType.WATER && Capture.face() != null && !IrisCompat.shadersInUse() ? FogType.NONE : type;
 	}
 }
